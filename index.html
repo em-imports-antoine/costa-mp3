@@ -285,6 +285,7 @@ header .btn{flex:none;white-space:nowrap}
   <div id="eqnow"><div id="eqnt">Nothing playing</div><button class="ib" id="eqplay" aria-label="Play"><svg viewBox="0 0 24 24" id="epi"><path d="M8 5v14l11-7z"/></svg></button></div>
 </div>
 <input type="file" id="bgfile" accept="image/*" hidden>
+<input type="file" id="themefile" accept="image/*" hidden>
 <input type="file" id="artfile" accept="image/*" hidden>
 <audio id="a" playsinline preload="auto"></audio>
 
@@ -368,10 +369,10 @@ async function artURL(id){
   const u = b ? URL.createObjectURL(b) : null;
   artCache.set(id,u); return u;
 }
-async function setArt(id, blob){
+async function setArt(id, blob, max=640){
   let out=blob;
   try{
-    const bmp=await createImageBitmap(blob); const k=Math.min(1,640/Math.max(bmp.width,bmp.height));
+    const bmp=await createImageBitmap(blob); const k=Math.min(1,max/Math.max(bmp.width,bmp.height));
     const c=document.createElement('canvas'); c.width=Math.round(bmp.width*k); c.height=Math.round(bmp.height*k);
     c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
     out=await new Promise(r=>c.toBlob(r,'image/jpeg',0.85))||blob;
@@ -527,18 +528,22 @@ async function applyBg(){
 }
 
 let themeMode=localStorage.getItem('mm_theme')||'def';
-function applyTheme(){ const g=themeMode.startsWith('g')?BGS[+themeMode.slice(1)]:null; const r=document.documentElement.style;
-  if(g){ r.setProperty('--bg',g[1]); document.documentElement.style.backgroundAttachment='fixed'; } else r.removeProperty('--bg'); }
+async function applyTheme(){ const r=document.documentElement.style;
+  if(themeMode==='img'){ if(!db) return; const u=await artURL('themeimg'); if(u){ r.setProperty('--bg','linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)), url('+u+') center/cover no-repeat'); r.backgroundAttachment='fixed'; return; } }
+  const g=themeMode.startsWith('g')?BGS[+themeMode.slice(1)]:null;
+  if(g){ r.setProperty('--bg',g[1]); r.backgroundAttachment='fixed'; } else r.removeProperty('--bg'); }
 function setTheme(m){ themeMode=m; try{ localStorage.setItem('mm_theme',m); }catch(e){} applyTheme(); }
 function themeSheet(){
   openSheet('App colours', b=>{
     const grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:6px';
     const sw=(label,css,m)=>{ const x=document.createElement('button'); x.style.cssText='height:76px;border-radius:14px;border:2px solid '+(themeMode===m?'#fff':'transparent')+';color:#fff;font-size:12px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.7);display:flex;align-items:flex-end;justify-content:center;padding:6px 2px;background:'+css; x.textContent=label; x.onclick=()=>{ setTheme(m); closeSheet(); }; grid.append(x); };
     sw('Default','#0f1720','def'); BGS.forEach((g,i)=>sw(g[0],g[1],'g'+i)); b.append(grid);
+    const x=document.createElement('button'); x.className='btn'; x.textContent=(themeMode==='img'?'\u2713  ':'')+'Choose from my photos'; x.onclick=()=>{ closeSheet(); $('#themefile').click(); }; b.append(x);
   });
 }
 applyTheme();
 $('#theme').onclick=themeSheet;
+$('#themefile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; try{ await setArt('themeimg',f,1600); setTheme('img'); say('App background saved'); }catch(x){ say('Could not use that picture'); } };
 function setBg(m){ bgMode=m; try{ localStorage.setItem('mm_bg',m); }catch(e){} applyBg(); }
 function bgSheet(){
   openSheet('Player background', b=>{
@@ -1215,6 +1220,7 @@ if('mediaSession' in navigator){
 
 (async()=>{
   db = await openDB();
+  if(themeMode==='img') applyTheme();
   try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
   try{ songs = await loadAll(); }catch(e){ songs=[]; }
   resortSongs();
