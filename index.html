@@ -772,21 +772,29 @@ function parseName(fn){
   return {artist:'', title:n||fn};
 }
 
-async function importFiles(files){
-  let added=0, skipped=0, bad=0;
+async function importFiles(files, intoList){
+  let added=0, skipped=0, bad=0; const ids=[];
   say('Reading '+files.length+' file'+(files.length===1?'':'s')+'...');
   for(const f of files){
     if(!/\.(mp3|m4a|aac|flac|wav|ogg|opus|aif|aiff|caf)$/i.test(f.name) && !(f.type||'').startsWith('audio/')){ bad++; continue; }
-    if(songs.some(s=>s.name===f.name && s.size===f.size)){ skipped++; continue; }
+    const dup=songs.find(s=>s.name===f.name && s.size===f.size);
+    if(dup){ skipped++; ids.push(dup.id); continue; }
     const p = parseName(f.name);
     const tg = /\.mp3$/i.test(f.name) ? await readTags(f) : {};
     try{
       const m = await addSong(f,{name:f.name,size:f.size,title:tg.title||p.title,artist:tg.artist||p.artist,added:Date.now()});
       if(tg.art){ try{ await setArt(m.id,tg.art); }catch(e){} }
-      songs.push(m); added++;
+      songs.push(m); added++; ids.push(m.id);
     }catch(e){ say('Could not save '+f.name+' (storage full?)'); break; }
   }
   resortSongs();
+  if(intoList){
+    let n=0; for(const i of ids) if(!intoList.songIds.includes(i)){ intoList.songIds.push(i); n++; }
+    if(n){ await saveList(intoList); if(ctx && view==='list' && openId===intoList.id) ctx=plSongs(intoList).map(x=>x.id); }
+    render(); buildOrder();
+    say('Added '+n+' song'+(n===1?'':'s')+' to '+intoList.name+(bad?', '+bad+' not audio':''));
+    return;
+  }
   render(); buildOrder();
   say('Added '+added+' song'+(added===1?'':'s')+(skipped?', '+skipped+' already in library':'')+(bad?', '+bad+' not audio':''));
 }
@@ -1023,6 +1031,7 @@ function render(){
   $('#tSongs').classList.toggle('on',view==='songs'); $('#tSearch').classList.toggle('on',view==='search'); $('#tLists').classList.toggle('on',view==='lists'||view==='list'); $('#tEq').classList.toggle('on',view==='eq');
   $('#q').parentElement.style.display = view==='search' ? '' : 'none';
   document.querySelector('header').style.display = view==='eq' ? 'none' : '';
+  $('#add').textContent = view==='list' ? '+ Add to playlist' : '+ Add songs';
   if(view==='songs'){
     if(!songs.length){ list.innerHTML='<div class="empty">Your library is empty.<br>Tap <b>+ Add songs</b> and choose your MP3 files from the Files app. They are stored on this phone and play offline.<br><button class="btn acc" id="add2">+ Add songs</button></div>'; $('#add2').onclick=()=>$('#file').click(); return; }
     list.append(toolsRow());
@@ -1065,7 +1074,7 @@ function render(){
   const pa=document.createElement('button'); pa.className='pbig'; pa.setAttribute('aria-label','Play all'); pa.innerHTML='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
   pa.onclick=()=>{ if(ids.length){ playById(shuffle? ids[Math.floor(Math.random()*ids.length)] : ids[0], ids); openFull(); } };
   sub.append(back,tt,pa); list.append(sub);
-  if(!items.length){ const e=document.createElement('div'); e.className='empty'; e.innerHTML='This playlist is empty.<br>Go to <b>Songs</b> and tap <b>+</b> next to a song to add it.'; list.append(e); return; }
+  if(!items.length){ const e=document.createElement('div'); e.className='empty'; e.innerHTML='This playlist is empty.<br>Tap <b>+ Add to playlist</b> to pick MP3 files, or go to <b>Songs</b>, tap <b>Select</b> and choose <b>Add to playlist</b>.'; list.append(e); return; }
   list.append(toolsRow());
   const vis=items.filter(s=>!q || (s.title+' '+s.artist).toLowerCase().includes(q)); visIds=vis.map(s=>s.id);
   for(const s of vis) list.append(songRow(s,ids,true));
@@ -1209,7 +1218,7 @@ $('#tEq').onclick=()=>{ exitSelect(); view='eq'; openId=null; editMode=false; $(
 $('#shClose').onclick=closeSheet;
 $('#sheet').addEventListener('click',e=>{ if(e.target.id==='sheet') closeSheet(); });
 $('#add').onclick=()=>$('#file').click();
-$('#file').onchange=e=>{ const f=[...e.target.files]; e.target.value=''; if(f.length) importFiles(f).catch(err=>say('Import failed: '+(err&&err.message||err))); else say('No files were selected'); };
+$('#file').onchange=e=>{ const f=[...e.target.files]; e.target.value=''; const pl=view==='list'?plById(openId):null; if(f.length) importFiles(f,pl).catch(err=>say('Import failed: '+(err&&err.message||err))); else say('No files were selected'); };
 $('#edit').onclick=()=>{ if(selMode) exitSelect(); editMode=!editMode; $('#edit').textContent=editMode?'Done':'Edit'; render(); };
 $('#q').addEventListener('input',render);
 
