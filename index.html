@@ -669,9 +669,9 @@ async function computePeaks(id){
   let v=await getLyricsCache('w'+id);
   if(!v){
     try{
-      const blob=await getBlob(id); if(!blob||blob.size>80e6) return;
+      const blob=await getBlob(id); if(!blob||blob.size>25e6) return;
       const buf=await blob.arrayBuffer();
-      const Off=window.OfflineAudioContext||window.webkitOfflineAudioContext; const ctx=new Off(1,1,44100);
+      const Off=window.OfflineAudioContext||window.webkitOfflineAudioContext; let ctx; try{ ctx=new Off(1,1,11025); }catch(x){ ctx=new Off(1,1,22050); }
       const ab=await new Promise((res,rej)=>ctx.decodeAudioData(buf,res,rej));
       const ch=ab.getChannelData(0), N=160, step=Math.max(1,Math.floor(ch.length/N)), stride=Math.max(1,Math.floor(step/300));
       v=[]; for(let i=0;i<N;i++){ let m=0; const a=i*step, b=Math.min(ch.length,a+step); for(let j=a;j<b;j+=stride){ const q=Math.abs(ch[j]); if(q>m) m=q; } v.push(m); }
