@@ -411,64 +411,14 @@ async function readTags(f){
   }catch(e){}
   return out;
 }
-async function itunes(term){
-  const u='https://itunes.apple.com/search?media=music&entity=song&limit=15&term='+encodeURIComponent(term);
-  try{ const r=await fetch(u); return (await r.json()).results||[]; }catch(e){}
-  return new Promise((res,rej)=>{
-    const cb='cb'+Date.now(), sc=document.createElement('script'); let t;
-    window[cb]=d=>{ clearTimeout(t); sc.remove(); delete window[cb]; res(d.results||[]); };
-    sc.onerror=()=>{ clearTimeout(t); sc.remove(); rej(new Error('blocked')); };
-    t=setTimeout(()=>{ sc.remove(); rej(new Error('timeout')); },8000);
-    sc.src=u+'&callback='+cb; document.head.append(sc);
-  });
-}
-function jsonp(url, cbParam, ms){
-  return new Promise((res,rej)=>{
-    const cb='cb'+Date.now()+Math.floor(Math.random()*1e6), sc=document.createElement('script'); let t;
-    const done=()=>{ clearTimeout(t); sc.remove(); try{ delete window[cb]; }catch(e){ window[cb]=undefined; } };
-    window[cb]=d=>{ done(); res(d); };
-    sc.onerror=()=>{ done(); rej(new Error('blocked')); };
-    t=setTimeout(()=>{ done(); rej(new Error('timeout')); },ms||8000);
-    sc.src=url+(url.includes('?')?'&':'?')+cbParam+'='+cb; document.head.append(sc);
-  });
-}
-// Each source returns [{thumb, full, label}]
-const COVER_SOURCES=[
-  ['Apple', async term=>{ const r=await itunes(term); return r.filter(x=>x.artworkUrl100).map(x=>({thumb:x.artworkUrl100, full:x.artworkUrl100.replace('100x100bb','600x600bb'), label:x.trackName+' - '+x.artistName})); }],
-  ['Deezer', async term=>{ const d=await jsonp('https://api.deezer.com/search?output=jsonp&limit=15&q='+encodeURIComponent(term),'callback'); return (d&&d.data||[]).filter(x=>x.album&&x.album.cover_medium).map(x=>({thumb:x.album.cover_medium, full:x.album.cover_xl||x.album.cover_big||x.album.cover_medium, label:x.title+' - '+(x.artist&&x.artist.name||'')})); }],
-  ['MusicBrainz', async term=>{ const r=await fetch('https://musicbrainz.org/ws/2/release/?fmt=json&limit=12&query='+encodeURIComponent(term)); const d=await r.json(); return (d.releases||[]).map(x=>({thumb:'https://coverartarchive.org/release/'+x.id+'/front-250', full:'https://coverartarchive.org/release/'+x.id+'/front-500', label:x.title+' - '+((x['artist-credit']||[])[0]||{}).name, maybe:true})); }],
-];
-async function findCovers(term){
-  const out=[], seen=new Set(); let reached=0;
-  for(const [name,fn] of COVER_SOURCES){
-    try{ const r=await fn(term); reached++; for(const x of r){ if(!seen.has(x.full)){ seen.add(x.full); out.push(x); } } }catch(e){}
-    if(out.filter(x=>!x.maybe).length>=6) break;
-  }
-  return {out, reached};
-}
-function coverSearchUI(b, sg){
-  b.innerHTML='';
-  const i=document.createElement('input'); i.type='text'; i.autocomplete='off'; i.placeholder='Song or artist name';
-  i.value=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)).trim();
-  const go=document.createElement('button'); go.className='btn acc'; go.style.textAlign='center'; go.textContent='Search';
-  const area=document.createElement('div'); b.append(i,go,area);
-  const run=async()=>{
-    const term=i.value.trim(); if(!term){ say('Type a name first'); return; }
-    area.innerHTML='<div class="cnt">Searching...</div>';
-    const {out,reached}=await findCovers(term);
-    area.innerHTML='';
-    const msg=t=>{ const d=document.createElement('div'); d.className='cnt'; d.style.cssText='line-height:1.5;margin:6px 0 10px'; d.textContent=t; area.append(d); };
-    if(!reached){ msg('Could not reach any cover search. Check your internet connection, or use "Choose from my photos".'); return; }
-    if(!out.length){ msg('Nothing found. Try different words, like the artist and song name.'); return; }
-    msg('Tap the picture you want:');
-    const g=document.createElement('div'); g.className='grid'; area.append(g);
-    for(const r of out){ const im=document.createElement('img'); im.src=r.thumb; im.title=r.label; im.alt=r.label;
-      im.onerror=()=>im.remove();
-      im.onclick=async()=>{ try{ let blob; try{ blob=await downloadImage(r.full); }catch(e){ blob=await downloadImage(r.thumb); } await setArt(sg.id,blob); closeSheet(); await refreshArt(); render(); say('Picture saved'); }catch(e){ say('Could not download that picture'); } };
-      g.append(im); }
-  };
-  go.onclick=run; i.addEventListener('keydown',e=>{ if(e.key==='Enter') run(); });
-  run();
+async function pasteArt(sg){
+  try{
+    if(!navigator.clipboard||!navigator.clipboard.read){ say('Pasting pictures is not supported here. Save it to Photos and use Choose from my photos.'); return; }
+    const items=await navigator.clipboard.read(); let blob=null;
+    for(const it of items){ const t=it.types.find(x=>x.startsWith('image/')); if(t){ blob=await it.getType(t); break; } }
+    if(!blob){ say('No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
+    await setArt(sg.id,blob); closeSheet(); await refreshArt(); render(); say('Picture saved');
+  }catch(e){ say('Could not paste. Hold a picture on Google, tap Copy, then try again.'); }
 }
 async function downloadImage(url){
   try{ const r=await fetch(url); if(r.ok) return await r.blob(); }catch(e){}
@@ -621,7 +571,10 @@ function artSheet(full=true){
   const sg=songs.find(x=>x.id===curId); if(!sg) return;
   openSheet(full?'This song':'Album cover', b=>{
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=f; b.append(x); return x; };
-    mk('Search the web for the cover', ()=>coverSearchUI(b, sg));
+    const gq=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)+' cover').trim();
+    const ga=document.createElement('a'); ga.className='btn'; ga.href='https://www.google.com/search?tbm=isch&q='+encodeURIComponent(gq); ga.target='_blank'; ga.rel='noopener noreferrer'; ga.textContent='Find on Google Images'; b.append(ga);
+    const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='Hold the picture you like on Google, tap Copy, come back here and tap Paste copied picture. Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
+    mk('Paste copied picture', ()=>pasteArt(sg));
     mk('Choose from my photos', ()=>{ closeSheet(); $('#artfile').click(); });
     if(full){
       mk('Add to playlist', ()=>addToSheet(sg));
