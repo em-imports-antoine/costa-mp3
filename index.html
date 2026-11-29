@@ -920,7 +920,7 @@ function renderEQ(list){
     +'<div class="ctrls"><div class="pills"><button class="tp" id="pEqu">Equ</button><button class="tp" id="pTone">Tone</button><button class="tp lim" id="pLim">Limit</button></div>'
     +'<div class="rt"><div class="toprow"><button class="presetp" id="presetBtn"></button><button class="dots3" id="eqmore" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>'
     +'<div class="knobs" id="knobs"><div id="kBass"></div><div id="kTreb"></div></div></div></div>'
-    +'<div class="eqnote" style="color:var(--mut);font-size:12px;line-height:1.5;margin-top:14px">Tap Equ, Tone or Limit to switch each part on. They start switched off each time you open the app. If the music stops when you lock the phone while one is on, switch them off and reopen the app. Your settings are saved.</div>';
+    +'<div class="eqnote" style="color:var(--mut);font-size:12px;line-height:1.5;margin-top:14px">Moving a slider or picking a preset switches Equ on; tap Equ, Tone or Limit to switch each part on or off. They start switched off each time you open the app. If the music stops when you lock the phone while one is on, switch them off and reopen the app. Your settings are saved.</div>';
   list.append(wrap); eqCv=wrap.querySelector('#eqcv');
   const bandsEl=wrap.querySelector('#bands'), items=[];
   const pad=PH/2, yOf=(v,min,max)=>pad+(max-v)/(max-min)*(TH-2*pad);
@@ -973,13 +973,15 @@ function renderEQ(list){
   wrap.querySelector('#pLim').onclick=()=>tog('lim');
   wrap.querySelector('#presetBtn').onclick=()=>openSheet('Presets',b=>{
     for(const name of Object.keys(EQP)){ const x=document.createElement('button'); x.className='btn'; x.textContent=(eqPreset===name?'✓  ':'')+name;
-      x.onclick=()=>{ eqBands=EQP[name].slice(); eqPreset=name; saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); }
+      x.onclick=()=>{ eqBands=EQP[name].slice(); eqPreset=name; if(!eqOn && ensureGraph()) eqOn=true; saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); }
   });
   wrap.querySelector('#eqmore').onclick=()=>openSheet('Equalizer',b=>{
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=()=>{ f(); saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); };
     mk('Reset bands to flat',()=>{ eqBands=EQP['Flat'].slice(); eqPreset='Flat'; eqPre=0; });
     mk('Reset bass and treble',()=>{ bassV=0; trebV=0; });
   });
+  // Moving a slider switches the equalizer on, so changes are heard straight away
+  wrap.addEventListener('pointerup',e=>{ if(e.target.closest('.trk') && !eqOn && ensureGraph()){ eqOn=true; applyEQ(); refresh(); } });
   refresh();
   if(!eqRaf) eqRaf=requestAnimationFrame(eqLoop);
 }
