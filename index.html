@@ -235,6 +235,7 @@ header .btn{flex:none;white-space:nowrap}
   <button class="btn" id="edit">Edit</button>
   <button class="btn acc" id="add">+ Add songs</button>
   <input type="file" id="file" class="fileinp" multiple accept="audio/mpeg,audio/mp3,.mp3,audio/*" tabindex="-1" aria-hidden="true">
+  <input type="file" id="bkfile" class="fileinp" tabindex="-1" aria-hidden="true">
 </header>
 <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off"></div>
 <div id="list"></div>
@@ -326,19 +327,41 @@ async function loadAll(){
   if(!db) return memMeta.slice();
   return req(db.transaction('meta').objectStore('meta').getAll());
 }
-function addSong(file, m){
+// Audio and pictures are saved as raw bytes ({b:ArrayBuffer,t:type}), not as File/Blob
+// references: iOS Safari can lose a stored File once the picked file's temp copy is cleaned up.
+const asBlob = v => !v ? null : (v instanceof Blob ? v : (v.b ? new Blob([v.b],{type:v.t||''}) : null));
+async function toRaw(blob){ return {b: await blob.arrayBuffer(), t: blob.type||''}; }
+async function addSong(file, m){
+  const raw = db ? await toRaw(file) : null;
+  if(raw && !raw.t) raw.t = mimeOf(file.name);
   return new Promise((res,rej)=>{
     if(!db){ m.id=++memId; memMeta.push(m); memBlobs.set(m.id,file); return res(m); }
     const t = db.transaction(['meta','blobs'],'readwrite');
     const r = t.objectStore('meta').add(m);
-    r.onsuccess = () => { m.id=r.result; t.objectStore('blobs').put(file,m.id); };
+    r.onsuccess = () => { m.id=r.result; t.objectStore('blobs').put(raw,m.id); };
     t.oncomplete = () => res(m);
     t.onerror = t.onabort = () => rej(t.error || new Error('Storage error'));
   });
 }
 async function getBlob(id){
   if(!db) return memBlobs.get(id);
-  return req(db.transaction('blobs').objectStore('blobs').get(id));
+  return asBlob(await req(db.transaction('blobs').objectStore('blobs').get(id)));
+}
+function mimeOf(n){ const e=((n||'').match(/\.([^.]+)$/)||[])[1]||''; return ({mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',flac:'audio/flac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',aif:'audio/aiff',aiff:'audio/aiff',caf:'audio/x-caf'})[e.toLowerCase()]||'audio/mpeg'; }
+// Older versions stored the picked File itself. Copy those into raw bytes once, in the background.
+async function migrateBlobs(){
+  if(!db) return;
+  for(const st of ['blobs','art']){
+    let keys=[]; try{ keys=await req(db.transaction(st).objectStore(st).getAllKeys()); }catch(e){ continue; }
+    for(const k of keys){
+      try{
+        const v=await req(db.transaction(st).objectStore(st).get(k));
+        if(!(v instanceof Blob)) continue;
+        const raw=await toRaw(v); if(st==='blobs'&&!raw.t){ const m=songs.find(x=>x.id===k); raw.t=mimeOf(m&&m.name); }
+        await req(db.transaction(st,'readwrite').objectStore(st).put(raw,k));
+      }catch(e){}
+    }
+  }
 }
 async function delSong(id){
   if(!db){ memMeta=memMeta.filter(s=>s.id!==id); memBlobs.delete(id); memLyr.delete(id); memLyr.delete('w'+id); return; }
@@ -365,7 +388,7 @@ let memArt=new Map(), artCache=new Map(), loading=false;
 async function artURL(id){
   if(artCache.has(id)) return artCache.get(id);
   let b=null;
-  try{ b = db ? await req(db.transaction('art').objectStore('art').get(id)) : memArt.get(id); }catch(e){}
+  try{ b = db ? asBlob(await req(db.transaction('art').objectStore('art').get(id))) : memArt.get(id); }catch(e){}
   const u = b ? URL.createObjectURL(b) : null;
   artCache.set(id,u); return u;
 }
@@ -377,7 +400,7 @@ async function setArt(id, blob, max=640){
     c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
     out=await new Promise(r=>c.toBlob(r,'image/jpeg',0.85))||blob;
   }catch(e){}
-  if(!db) memArt.set(id,out); else await req(db.transaction('art','readwrite').objectStore('art').put(out,id));
+  if(!db) memArt.set(id,out); else { const raw=await toRaw(out); await req(db.transaction('art','readwrite').objectStore('art').put(raw,id)); }
   const old=artCache.get(id); if(old) URL.revokeObjectURL(old); artCache.delete(id);
 }
 async function clearArt(id){
@@ -710,7 +733,7 @@ function sortSheet(){
   const opts=[['title','Title (A-Z)'],['artist','Artist (A-Z)'],['recent','Recently added']]; if(inList) opts.unshift(['manual','Playlist order']);
   openSheet('Sort by', b=>{ for(const [k,l] of opts){
     const x=document.createElement('button'); x.className='btn'; x.textContent=(cur===k?'\u2713  ':'')+l;
-    x.onclick=()=>{ if(inList) listSort=k; else { sortMode=k; resortSongs(); buildOrder(); } closeSheet(); render(); };
+    x.onclick=()=>{ if(inList) listSort=k; else { sortMode=k; resortSongs(); buildOrder(); } saveState(); closeSheet(); render(); };
     b.append(x); } });
 }
 function toolsRow(){
@@ -718,7 +741,8 @@ function toolsRow(){
   const a=document.createElement('button'); a.className='pill'; a.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 4l-4 4h3v3h2V8h3zm0 16l4-4h-3v-3h-2v3H8z"/></svg>Sort'; a.onclick=sortSheet;
   const b=document.createElement('button'); b.className='pill'+(selMode?' on':''); b.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 5h5v5H3zm1.5 1.5v2h2v-2zM10 6h11v2H10zM3 14h5v5H3zm1.5 1.5v2h2v-2zM10 15h11v2H10z"/></svg>'+(selMode?'Cancel':'Select');
   b.onclick=()=>{ if(selMode){ exitSelect(); render(); } else enterSelect(); };
-  t.append(a,b); return t;
+  const c=document.createElement('button'); c.className='pill'; c.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z"/></svg>Saved'; c.onclick=storageSheet;
+  t.append(a,b,c); return t;
 }
 async function deleteSongs(ids){
   for(const id of ids){
@@ -785,7 +809,7 @@ async function importFiles(files, intoList){
     say('Added '+n+' song'+(n===1?'':'s')+' to '+intoList.name+(bad?', '+bad+' not audio':''));
     return;
   }
-  render(); buildOrder();
+  render(); buildOrder(); askPersist();
   say('Added '+added+' song'+(added===1?'':'s')+(skipped?', '+skipped+' already in library':'')+(bad?', '+bad+' not audio':''));
 }
 
@@ -1016,6 +1040,7 @@ function songRow(s, playCtx, inList){
 }
 function render(){
   if(selMode && view==='lists') exitSelect();
+  if(render.ready) saveState();
   const q = view==='search' ? $('#q').value.trim().toLowerCase() : '';
   const list=$('#list'); list.innerHTML='';
   $('#tSongs').classList.toggle('on',view==='songs'); $('#tSearch').classList.toggle('on',view==='search'); $('#tLists').classList.toggle('on',view==='lists'||view==='list'); $('#tEq').classList.toggle('on',view==='eq');
@@ -1023,7 +1048,7 @@ function render(){
   document.querySelector('header').style.display = view==='eq' ? 'none' : '';
   $('#add').textContent = view==='list' ? '+ Add to playlist' : '+ Add songs';
   if(view==='songs'){
-    if(!songs.length){ list.innerHTML='<div class="empty">Your library is empty.<br>Tap <b>+ Add songs</b> and choose your MP3 files from the Files app. They are stored on this phone and play offline.<br><button class="btn acc" id="add2">+ Add songs</button></div>'; $('#add2').onclick=()=>$('#file').click(); return; }
+    if(!songs.length){ list.innerHTML='<div class="empty">Your library is empty.<br>Tap <b>+ Add songs</b> and choose your MP3 files from the Files app. They are stored on this phone and play offline.<br><button class="btn acc" id="add2">+ Add songs</button><br><br><button class="btn" id="rst2">Restore from a backup</button></div>'; $('#add2').onclick=()=>$('#file').click(); $('#rst2').onclick=()=>$('#bkfile').click(); return; }
     list.append(toolsRow());
     const vis=songs.filter(s=>!q || (s.title+' '+s.artist).toLowerCase().includes(q)); visIds=vis.map(s=>s.id);
     for(const s of vis) list.append(songRow(s,null,false));
@@ -1084,9 +1109,10 @@ function setPlayIcon(playing){
   $('#pi').innerHTML = h; $('#mpi').innerHTML = h; $('#epi').innerHTML = h;
 }
 
-async function playById(id, newCtx){
+async function playById(id, newCtx, resumeAt){
   const s = songs.find(x=>x.id===id); if(!s) return;
-  if(!playById.unlocked){ playById.unlocked=true; loading=true; audio.src=SILENT; audio.play().catch(()=>{}); }
+  const resume = resumeAt!==undefined;
+  if(!resume && !playById.unlocked){ playById.unlocked=true; loading=true; audio.src=SILENT; audio.play().catch(()=>{}); }
   const blob = await getBlob(id);
   if(!blob){ say('File missing, please add it again'); return; }
   if(curURL) URL.revokeObjectURL(curURL);
@@ -1098,8 +1124,32 @@ async function playById(id, newCtx){
   $('#np').textContent = s.title; $('#npa').textContent = s.artist;
   $('#fnp').textContent = s.title; $('#fnpa').textContent = s.artist||'Unknown artist'; $('#eqnt').textContent = s.title;
   $('#bar').style.display='flex'; await refreshArt(); render(); computePeaks(id); if(lyricsOn) loadLyrics(id);
+  if(resume){ if(resumeAt>0) audio.addEventListener('loadedmetadata',()=>{ try{ audio.currentTime=Math.min(resumeAt,Math.max(0,audio.duration-1)); }catch(e){} },{once:true}); saveState(); return; }
+  saveState();
   try{ await audio.play(); }catch(e){ say('Tap play to start'); }
 }
+// Remember what was playing, shuffle/repeat, sorting and the open page, so reopening the app picks up where you left off.
+function saveState(){
+  try{ localStorage.setItem('mm_state',JSON.stringify({shuffle,repeat,sortMode,listSort,view:view==='search'?'songs':view,openId,curId,ctx,time:curId!=null?audio.currentTime||0:0})); }catch(e){}
+}
+async function restoreState(){
+  let st=null; try{ st=JSON.parse(localStorage.getItem('mm_state')||'null'); }catch(e){}
+  if(!st) return;
+  shuffle=!!st.shuffle; repeat=[0,1,2].includes(st.repeat)?st.repeat:0;
+  $('#shuf').classList.toggle('on',shuffle); $('#rep').classList.toggle('on',repeat>0);
+  if(['title','artist','recent'].includes(st.sortMode)) sortMode=st.sortMode;
+  if(st.listSort) listSort=st.listSort;
+  if(st.view==='list' && plById(st.openId)){ view='list'; openId=st.openId; }
+  else if(['songs','lists','eq'].includes(st.view)) view=st.view;
+  const have=new Set(songs.map(x=>x.id));
+  if(Array.isArray(st.ctx)) ctx=st.ctx.filter(i=>have.has(i));
+  resortSongs(); buildOrder();
+  if(st.curId!=null && have.has(st.curId)) await playById(st.curId, undefined, Number(st.time)||0);
+}
+let stT=0; audio.addEventListener('timeupdate',()=>{ const n=Date.now(); if(n-stT>5000){ stT=n; saveState(); } });
+audio.addEventListener('pause',saveState);
+window.addEventListener('pagehide',saveState);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveState(); });
 
 function next(auto){
   if(!order.length) return;
@@ -1160,8 +1210,8 @@ $('#f10').onclick=()=>{ if(audio.duration) audio.currentTime=Math.min(audio.dura
 $('#bgfile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return; try{ await setArt('bgimg',f); setBg('img'); say('Background saved'); }catch(x){ say('Could not use that picture'); } };
 $('#artfile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f||curId==null) return; try{ await setArt(curId,f); await refreshArt(); render(); say('Picture saved'); }catch(err){ say('Could not use that picture'); } };
 $('#play').onclick=toggle; $('#next').onclick=()=>next(false); $('#prev').onclick=prev;
-$('#shuf').onclick=()=>{ shuffle=!shuffle; $('#shuf').classList.toggle('on',shuffle); buildOrder(); say(shuffle?'Shuffle on':'Shuffle off'); };
-$('#rep').onclick=()=>{ repeat=(repeat+1)%3; $('#rep').classList.toggle('on',repeat>0); say(['Repeat off','Repeat all','Repeat one song'][repeat]); };
+$('#shuf').onclick=()=>{ shuffle=!shuffle; $('#shuf').classList.toggle('on',shuffle); buildOrder(); saveState(); say(shuffle?'Shuffle on':'Shuffle off'); };
+$('#rep').onclick=()=>{ repeat=(repeat+1)%3; $('#rep').classList.toggle('on',repeat>0); saveState(); say(['Repeat off','Repeat all','Repeat one song'][repeat]); };
 $('#sleep').onclick=()=>{
   const opts=[0,15,30,60]; sleepIdx=(sleepIdx+1)%opts.length; clearTimeout(sleepTimer);
   const m=opts[sleepIdx];
@@ -1212,6 +1262,74 @@ $('#file').onchange=e=>{ const f=[...e.target.files]; e.target.value=''; const p
 $('#edit').onclick=()=>{ if(selMode) exitSelect(); editMode=!editMode; $('#edit').textContent=editMode?'Done':'Edit'; render(); };
 $('#q').addEventListener('input',render);
 
+// ---- keeping the library safe: persistent storage, status, backup and restore
+let persisted=null;
+async function askPersist(){
+  try{ if(navigator.storage&&navigator.storage.persisted){ persisted=await navigator.storage.persisted(); if(!persisted&&navigator.storage.persist) persisted=await navigator.storage.persist(); } }catch(e){}
+}
+const isHomeApp = () => !!(navigator.standalone || (window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+const mb = n => n>=1e9 ? (n/1e9).toFixed(1)+' GB' : Math.max(0.1,n/1e6).toFixed(1)+' MB';
+async function storageSheet(){
+  await askPersist();
+  let est=null; try{ if(navigator.storage&&navigator.storage.estimate) est=await navigator.storage.estimate(); }catch(e){}
+  openSheet('Your saved library', b=>{
+    const p=(h,c)=>{ const x=document.createElement('div'); x.className='cnt'; x.style.cssText='margin:0 0 10px;line-height:1.45'+(c?';color:'+c:''); x.innerHTML=h; b.append(x); };
+    if(!db){ p('<b>Saving is not working in this browser.</b> Songs are lost when the page closes. If you are in a Private tab, open the app in a normal tab or from the home screen.','#ff8a80'); }
+    else p('<b>'+songs.length+' song'+(songs.length===1?'':'s')+'</b> and <b>'+playlists.length+' playlist'+(playlists.length===1?'':'s')+'</b> are saved on this device'+(est&&est.usage?' ('+mb(est.usage)+')':'')+'. They stay when you close the app.');
+    if(persisted) p('✓ Protected: the browser has agreed not to clear this library on its own.');
+    if(/iPhone|iPad|iPod/.test(navigator.userAgent)){
+      if(isHomeApp()) p('You are using the home-screen app. Note that Safari tabs keep a separate library from the home-screen app, so always open it from the same icon.');
+      else p('<b>You are in a Safari tab.</b> The home-screen app and Safari keep separate libraries, and Safari can clear sites not used for 7 days. For best results add songs from the home-screen icon (Share › Add to Home Screen).','#ffd180');
+    }
+    p('Make a backup file now and then (keep it in the Files app or iCloud Drive). If the library is ever lost, or you move to a new phone, restore it here.');
+    const mk=(t,f,acc)=>{ const x=document.createElement('button'); x.className='btn'+(acc?' acc':''); x.textContent=t; x.onclick=f; b.append(x); return x; };
+    const bk=mk('Make a backup file', async()=>{
+      if(!db) return; bk.disabled=true; bk.textContent='Preparing backup...';
+      try{ const f=await makeBackup(); bk.remove(); const sv=mk('Save backup ('+mb(f.size)+')', ()=>saveBackup(f), true); b.insertBefore(sv, rs); }
+      catch(e){ bk.disabled=false; bk.textContent='Make a backup file'; say('Backup failed: '+(e&&e.message||e)); }
+    }, true);
+    const rs=mk('Restore from a backup file', ()=>{ closeSheet(); $('#bkfile').click(); });
+  });
+}
+const BK_MAGIC='COSTAMP3BACKUP1\n';
+async function makeBackup(){
+  const all=async st=>{ const t=db.transaction(st).objectStore(st); const [k,v]=await Promise.all([req(t.getAllKeys()),req(t.getAll())]); return k.map((x,i)=>[x,v[i]]); };
+  const head={made:Date.now(),meta:await all('meta'),lists:await all('lists'),lyrics:await all('lyrics'),ls:{},files:[]};
+  for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k&&k.startsWith('mm_')) head.ls[k]=localStorage.getItem(k); }
+  const parts=[];
+  for(const st of ['blobs','art']){
+    const keys=await req(db.transaction(st).objectStore(st).getAllKeys());
+    for(const k of keys){ const bl=asBlob(await req(db.transaction(st).objectStore(st).get(k))); if(!bl) continue; head.files.push({st,k,n:bl.size,t:bl.type}); parts.push(bl); }
+  }
+  const hj=new Blob([JSON.stringify(head)]);
+  const d=new Date(), ds=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  return new File([BK_MAGIC, String(hj.size).padStart(12,'0'), hj, ...parts], 'costa-mp3-backup-'+ds+'.costamp3', {type:'application/octet-stream'});
+}
+async function saveBackup(f){
+  try{ if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; } }catch(e){ if(e&&e.name==='AbortError') return; }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download=f.name; document.body.append(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000);
+}
+async function restoreBackup(f){
+  if(!db){ say('Saving is not available here'); return; }
+  const mg=await f.slice(0,BK_MAGIC.length).text(); if(mg!==BK_MAGIC) throw new Error('That is not a Costa MP3 backup file');
+  let o=BK_MAGIC.length; const hl=parseInt(await f.slice(o,o+12).text(),10); o+=12;
+  const head=JSON.parse(await f.slice(o,o+hl).text()); o+=hl;
+  say('Restoring '+head.meta.length+' songs...');
+  const stores=['meta','blobs','lyrics','art','lists'];
+  await new Promise((res,rej)=>{ const t=db.transaction(stores,'readwrite'); stores.forEach(x=>t.objectStore(x).clear()); t.oncomplete=res; t.onerror=t.onabort=()=>rej(t.error); });
+  const putAll=(st,rows,inline)=>new Promise((res,rej)=>{ const t=db.transaction(st,'readwrite'), s=t.objectStore(st); for(const [k,v] of rows){ if(inline) s.put(v); else s.put(v,k); } t.oncomplete=res; t.onerror=t.onabort=()=>rej(t.error); });
+  await putAll('meta',head.meta,true); await putAll('lists',head.lists,true); await putAll('lyrics',head.lyrics,false);
+  for(const fi of head.files){ const buf=await f.slice(o,o+fi.n).arrayBuffer(); o+=fi.n; await putAll(fi.st,[[fi.k,{b:buf,t:fi.t}]],false); }
+  try{ for(const k in head.ls) localStorage.setItem(k,head.ls[k]); localStorage.removeItem('mm_state'); }catch(e){}
+  location.reload();
+}
+$('#bkfile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  openSheet('Restore this backup?', b=>{
+    const x=document.createElement('div'); x.className='cnt'; x.style.cssText='margin:0 0 10px;line-height:1.45'; x.textContent='This replaces the songs and playlists on this device with the ones in "'+f.name+'".'; b.append(x);
+    const y=document.createElement('button'); y.className='btn acc'; y.textContent='Restore'; y.onclick=()=>{ closeSheet(); restoreBackup(f).catch(err=>say('Restore failed: '+(err&&err.message||err))); }; b.append(y);
+  });
+};
+
 if('mediaSession' in navigator){
   const h=(a,f)=>{ try{ navigator.mediaSession.setActionHandler(a,f); }catch(e){} };
   h('play',()=>audio.play()); h('pause',()=>audio.pause());
@@ -1222,11 +1340,14 @@ if('mediaSession' in navigator){
 (async()=>{
   db = await openDB();
   if(themeMode==='img') applyTheme();
-  try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+  askPersist();
   try{ songs = await loadAll(); }catch(e){ songs=[]; }
   resortSongs();
   try{ playlists = await loadLists(); }catch(e){ playlists=[]; }
-  buildOrder(); render();
+  buildOrder();
+  try{ await restoreState(); }catch(e){}
+  render(); render.ready=true;
+  setTimeout(()=>migrateBlobs().catch(()=>{}),3000);
   if(!db) say('Saving is not available here, songs will be lost when you close the page');
   try{ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js'); }catch(e){}
 })();
