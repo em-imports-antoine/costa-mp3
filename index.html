@@ -519,7 +519,7 @@ function pasteBox(sg){
   box.addEventListener('paste',async e=>{
     e.preventDefault();
     const b=await blobFromPaste(e.clipboardData);
-    if(b) await usePastedArt(sg,b); else say('That was not a picture. Hold a picture on Google, tap Copy, then paste here.');
+    if(b) await usePastedArt(sg,b); else say('No picture in that paste ('+([...(e.clipboardData&&e.clipboardData.types||[])].join(', ')||'empty')+'). Try Pick a cover here, or Save to Photos.');
   });
   // Some iPhones insert the picture instead of firing a usable paste event
   box.addEventListener('input',async()=>{
@@ -676,10 +676,70 @@ function haptic(){
   try{ if(navigator.vibrate) navigator.vibrate(15); }catch(e){}
   try{ const l=$('#hapt'); if(l) l.click(); }catch(e){}
 }
+async function itunes(term){
+  const u='https://itunes.apple.com/search?media=music&entity=song&limit=15&term='+encodeURIComponent(term);
+  try{ const r=await fetch(u); return (await r.json()).results||[]; }catch(e){}
+  return new Promise((res,rej)=>{
+    const cb='cb'+Date.now(), sc=document.createElement('script'); let t;
+    window[cb]=d=>{ clearTimeout(t); sc.remove(); delete window[cb]; res(d.results||[]); };
+    sc.onerror=()=>{ clearTimeout(t); sc.remove(); rej(new Error('blocked')); };
+    t=setTimeout(()=>{ sc.remove(); rej(new Error('timeout')); },8000);
+    sc.src=u+'&callback='+cb; document.head.append(sc);
+  });
+}
+function jsonp(url, cbParam, ms){
+  return new Promise((res,rej)=>{
+    const cb='cb'+Date.now()+Math.floor(Math.random()*1e6), sc=document.createElement('script'); let t;
+    const done=()=>{ clearTimeout(t); sc.remove(); try{ delete window[cb]; }catch(e){ window[cb]=undefined; } };
+    window[cb]=d=>{ done(); res(d); };
+    sc.onerror=()=>{ done(); rej(new Error('blocked')); };
+    t=setTimeout(()=>{ done(); rej(new Error('timeout')); },ms||8000);
+    sc.src=url+(url.includes('?')?'&':'?')+cbParam+'='+cb; document.head.append(sc);
+  });
+}
+// Each source returns [{thumb, full, label}]
+const COVER_SOURCES=[
+  ['Apple', async term=>{ const r=await itunes(term); return r.filter(x=>x.artworkUrl100).map(x=>({thumb:x.artworkUrl100, full:x.artworkUrl100.replace('100x100bb','600x600bb'), label:x.trackName+' - '+x.artistName})); }],
+  ['Deezer', async term=>{ const d=await jsonp('https://api.deezer.com/search?output=jsonp&limit=15&q='+encodeURIComponent(term),'callback'); return (d&&d.data||[]).filter(x=>x.album&&x.album.cover_medium).map(x=>({thumb:x.album.cover_medium, full:x.album.cover_xl||x.album.cover_big||x.album.cover_medium, label:x.title+' - '+(x.artist&&x.artist.name||'')})); }],
+  ['MusicBrainz', async term=>{ const r=await fetch('https://musicbrainz.org/ws/2/release/?fmt=json&limit=12&query='+encodeURIComponent(term)); const d=await r.json(); return (d.releases||[]).map(x=>({thumb:'https://coverartarchive.org/release/'+x.id+'/front-250', full:'https://coverartarchive.org/release/'+x.id+'/front-500', label:x.title+' - '+((x['artist-credit']||[])[0]||{}).name, maybe:true})); }],
+];
+async function findCovers(term){
+  const out=[], seen=new Set(); let reached=0;
+  for(const [name,fn] of COVER_SOURCES){
+    try{ const r=await fn(term); reached++; for(const x of r){ if(!seen.has(x.full)){ seen.add(x.full); out.push(x); } } }catch(e){}
+    if(out.filter(x=>!x.maybe).length>=6) break;
+  }
+  return {out, reached};
+}
+function coverSearchUI(b, sg){
+  b.innerHTML='';
+  const i=document.createElement('input'); i.type='text'; i.autocomplete='off'; i.placeholder='Song or artist name';
+  i.value=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)).trim();
+  const go=document.createElement('button'); go.className='btn acc'; go.style.textAlign='center'; go.textContent='Search';
+  const area=document.createElement('div'); b.append(i,go,area);
+  const run=async()=>{
+    const term=i.value.trim(); if(!term){ say('Type a name first'); return; }
+    area.innerHTML='<div class="cnt">Searching...</div>';
+    const {out,reached}=await findCovers(term);
+    area.innerHTML='';
+    const msg=t=>{ const d=document.createElement('div'); d.className='cnt'; d.style.cssText='line-height:1.5;margin:6px 0 10px'; d.textContent=t; area.append(d); };
+    if(!reached){ msg('Could not reach any cover search. Check your internet connection, or use "Choose from my photos".'); return; }
+    if(!out.length){ msg('Nothing found. Try different words, like the artist and song name.'); return; }
+    msg('Tap the picture you want:');
+    const g=document.createElement('div'); g.className='grid'; area.append(g);
+    for(const r of out){ const im=document.createElement('img'); im.src=r.thumb; im.title=r.label; im.alt=r.label;
+      im.onerror=()=>im.remove();
+      im.onclick=async()=>{ try{ let blob=await blobFromSrc(r.full)||await blobFromSrc(r.thumb); if(!blob) throw 0; await setArt(sg.id,blob); closeSheet(); await refreshArt(); render(); say('Picture saved'); }catch(e){ say('Could not download that picture'); } };
+      g.append(im); }
+  };
+  go.onclick=run; i.addEventListener('keydown',e=>{ if(e.key==='Enter') run(); });
+  run();
+}
 function artSheet(full=true){
   const sg=songs.find(x=>x.id===curId); if(!sg) return;
   openSheet(full?'This song':'Album cover', b=>{
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=f; b.append(x); return x; };
+    const pk=mk('Pick a cover here (no copying needed)', ()=>coverSearchUI(b, sg)); pk.classList.add('acc');
     const gq=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)+' cover').trim();
     const ga=document.createElement('a'); ga.className='btn'; ga.href='https://www.google.com/search?tbm=isch&q='+encodeURIComponent(gq); ga.target='_blank'; ga.rel='noopener noreferrer'; ga.textContent='Find on Google Images'; b.append(ga);
     const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='On Google, tap the picture you like so it opens bigger, then hold it and tap Copy. Come back here and tap Paste copied picture (or touch and hold the dashed box and tap Paste). Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
