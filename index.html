@@ -468,33 +468,49 @@ function dataURLBlob(u){
   const raw=m[2]?atob(m[3]):decodeURIComponent(m[3]); const a=new Uint8Array(raw.length); for(let i=0;i<raw.length;i++) a[i]=raw.charCodeAt(i);
   return new Blob([a],{type:m[1]||'image/png'});
 }
+// Google often copies a link (google.com/imgres?imgurl=...) instead of the picture itself.
+function realImageURL(u){
+  try{ const x=new URL(u); const iu=x.searchParams.get('imgurl')||x.searchParams.get('mediaurl')||x.searchParams.get('url'); if(iu&&/^https?:/.test(iu)) return iu; }catch(e){}
+  return u;
+}
 async function blobFromSrc(src){
   if(!src) return null;
   if(src.startsWith('data:')) return dataURLBlob(src);
-  try{ return await downloadImage(src); }catch(e){ return null; }
+  if(src.startsWith('blob:')){ try{ return await (await fetch(src)).blob(); }catch(e){ return null; } }
+  src=realImageURL(src);
+  try{ const b=await downloadImage(src); if(b&&b.size) return b; }catch(e){}
+  // Many sites block apps from reading their pictures, so fetch through a free image proxy.
+  try{ const r=await fetch('https://wsrv.nl/?url='+encodeURIComponent(src)+'&w=800&output=jpg'); if(r.ok){ const b=await r.blob(); if(b.size&&b.type.startsWith('image/')) return b; } }catch(e){}
+  return null;
+}
+function urlFromText(t){
+  t=(t||'').trim(); if(!t) return null;
+  if(/^(https?:|data:image)/.test(t)) return t.split(/\s/)[0];
+  const m=/<img[^>]+src=["']([^"']+)["']/i.exec(t)||/href=["'](https?:[^"']+)["']/i.exec(t)||/(https?:\/\/\S+)/.exec(t);
+  return m ? m[1].replace(/&amp;/g,'&') : null;
 }
 async function blobFromPaste(dt){
   if(!dt) return null;
   for(const f of (dt.files||[])) if(f.type.startsWith('image/')) return f;
   for(const it of (dt.items||[])) if(it.kind==='file'&&it.type.startsWith('image/')){ const f=it.getAsFile(); if(f) return f; }
-  const html=dt.getData('text/html');
-  if(html){ const m=/<img[^>]+src=["']([^"']+)["']/i.exec(html); if(m){ const b=await blobFromSrc(m[1].replace(/&amp;/g,'&')); if(b) return b; } }
-  const t=(dt.getData('text/uri-list')||dt.getData('text/plain')||'').trim();
-  if(/^(https?:|data:image)/.test(t)) return await blobFromSrc(t);
+  for(const t of ['text/html','text/uri-list','text/plain']){ const u=urlFromText(dt.getData(t)); if(u){ const b=await blobFromSrc(u); if(b) return b; } }
   return null;
 }
 async function pasteArt(sg,box){
+  let items;
   try{
     if(!navigator.clipboard||!navigator.clipboard.read) throw new Error('no read');
-    const items=await navigator.clipboard.read(); let blob=null;
-    for(const it of items){ const t=it.types.find(x=>x.startsWith('image/')); if(t){ blob=await it.getType(t); break; } }
-    if(!blob){ for(const it of items){ if(it.types.includes('text/plain')){ const t=(await (await it.getType('text/plain')).text()).trim(); if(/^(https?:|data:image)/.test(t)) blob=await blobFromSrc(t); } if(blob) break; } }
-    if(!blob){ say('No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
-    await usePastedArt(sg,blob);
+    items=await navigator.clipboard.read();
   }catch(e){
     if(box){ box.scrollIntoView({block:'center'}); box.focus(); box.classList.add('hot'); }
-    say('Touch and hold the dashed box, then tap Paste.');
+    say('Touch and hold the dashed box, then tap Paste.'); return;
   }
+  say('Getting the picture...');
+  let blob=null, types=[];
+  for(const it of items){ types.push(...it.types); const t=it.types.find(x=>x.startsWith('image/')); if(t){ try{ blob=await it.getType(t); }catch(e){} if(blob) break; } }
+  if(!blob){ for(const it of items){ for(const t of ['text/html','text/uri-list','text/plain']){ if(!it.types.includes(t)) continue; try{ const u=urlFromText(await (await it.getType(t)).text()); if(u) blob=await blobFromSrc(u); }catch(e){} if(blob) break; } if(blob) break; } }
+  if(!blob){ say(types.length ? 'Google copied a link, not the picture, and that picture could not be downloaded. Tap the picture on Google to open it bigger, then hold it and tap Copy (or Save to Photos).' : 'No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
+  await usePastedArt(sg,blob);
 }
 function pasteBox(sg){
   const box=document.createElement('div'); box.className='pastebox'; box.contentEditable='true'; box.setAttribute('inputmode','none');
@@ -665,7 +681,7 @@ function artSheet(full=true){
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=f; b.append(x); return x; };
     const gq=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)+' cover').trim();
     const ga=document.createElement('a'); ga.className='btn'; ga.href='https://www.google.com/search?tbm=isch&q='+encodeURIComponent(gq); ga.target='_blank'; ga.rel='noopener noreferrer'; ga.textContent='Find on Google Images'; b.append(ga);
-    const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='Hold the picture you like on Google, tap Copy, come back here and tap Paste copied picture (or touch and hold the dashed box and tap Paste). Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
+    const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='On Google, tap the picture you like so it opens bigger, then hold it and tap Copy. Come back here and tap Paste copied picture (or touch and hold the dashed box and tap Paste). Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
     const pbox=pasteBox(sg);
     mk('Paste copied picture', ()=>pasteArt(sg,pbox));
     b.append(pbox);
