@@ -501,6 +501,7 @@ async function pasteArt(sg,box){
   try{
     if(!navigator.clipboard||!navigator.clipboard.read) throw new Error('no read');
     items=await navigator.clipboard.read();
+    if(!items||!items.length) throw new Error('empty');
   }catch(e){
     if(box){ box.scrollIntoView({block:'center'}); box.focus(); box.classList.add('hot'); }
     say('Touch and hold the dashed box, then tap Paste.'); return;
@@ -509,7 +510,7 @@ async function pasteArt(sg,box){
   let blob=null, types=[];
   for(const it of items){ types.push(...it.types); const t=it.types.find(x=>x.startsWith('image/')); if(t){ try{ blob=await it.getType(t); }catch(e){} if(blob) break; } }
   if(!blob){ for(const it of items){ for(const t of ['text/html','text/uri-list','text/plain']){ if(!it.types.includes(t)) continue; try{ const u=urlFromText(await (await it.getType(t)).text()); if(u) blob=await blobFromSrc(u); }catch(e){} if(blob) break; } if(blob) break; } }
-  if(!blob){ say(types.length ? 'Google copied a link, not the picture, and that picture could not be downloaded. Tap the picture on Google to open it bigger, then hold it and tap Copy (or Save to Photos).' : 'No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
+  if(!blob){ say(types.length ? 'Copied: '+[...new Set(types)].join(', ')+'. That picture could not be downloaded. Tap the picture on Google to open it bigger, then hold it and tap Copy (or Save to Photos).' : 'No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
   await usePastedArt(sg,blob);
 }
 function pasteBox(sg){
