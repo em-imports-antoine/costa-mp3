@@ -51,6 +51,10 @@ input[type=range]{flex:1;accent-color:var(--acc);height:28px}
 .sub .tt{flex:1;font-size:19px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .plus{background:none;border:1px solid var(--line);color:var(--acc);border-radius:10px;width:36px;height:36px;font-size:22px;line-height:1}
 .cnt{color:var(--mut);font-size:13px}
+.pastebox{min-height:46px;border:2px dashed var(--line);border-radius:12px;padding:12px 14px;margin:0 0 8px;color:var(--txt);font-size:15px;-webkit-user-select:text;user-select:text;outline:none;overflow:hidden;max-height:60px}
+.pastebox:empty:before{content:attr(data-ph);color:var(--mut)}
+.pastebox.hot,.pastebox:focus{border-color:var(--acc,#4ea1ff)}
+.pastebox img{max-height:40px}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;z-index:9}
 #sheet[hidden]{display:none}
 .sh{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);max-height:80%;overflow-y:auto}
@@ -434,14 +438,57 @@ async function readTags(f){
   }catch(e){}
   return out;
 }
-async function pasteArt(sg){
+async function usePastedArt(sg,blob){
+  await setArt(sg.id,blob); closeSheet(); await refreshArt(); render(); say('Picture saved');
+}
+function dataURLBlob(u){
+  const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(u); if(!m) return null;
+  const raw=m[2]?atob(m[3]):decodeURIComponent(m[3]); const a=new Uint8Array(raw.length); for(let i=0;i<raw.length;i++) a[i]=raw.charCodeAt(i);
+  return new Blob([a],{type:m[1]||'image/png'});
+}
+async function blobFromSrc(src){
+  if(!src) return null;
+  if(src.startsWith('data:')) return dataURLBlob(src);
+  try{ return await downloadImage(src); }catch(e){ return null; }
+}
+async function blobFromPaste(dt){
+  if(!dt) return null;
+  for(const f of (dt.files||[])) if(f.type.startsWith('image/')) return f;
+  for(const it of (dt.items||[])) if(it.kind==='file'&&it.type.startsWith('image/')){ const f=it.getAsFile(); if(f) return f; }
+  const html=dt.getData('text/html');
+  if(html){ const m=/<img[^>]+src=["']([^"']+)["']/i.exec(html); if(m){ const b=await blobFromSrc(m[1].replace(/&amp;/g,'&')); if(b) return b; } }
+  const t=(dt.getData('text/uri-list')||dt.getData('text/plain')||'').trim();
+  if(/^(https?:|data:image)/.test(t)) return await blobFromSrc(t);
+  return null;
+}
+async function pasteArt(sg,box){
   try{
-    if(!navigator.clipboard||!navigator.clipboard.read){ say('Pasting pictures is not supported here. Save it to Photos and use Choose from my photos.'); return; }
+    if(!navigator.clipboard||!navigator.clipboard.read) throw new Error('no read');
     const items=await navigator.clipboard.read(); let blob=null;
     for(const it of items){ const t=it.types.find(x=>x.startsWith('image/')); if(t){ blob=await it.getType(t); break; } }
+    if(!blob){ for(const it of items){ if(it.types.includes('text/plain')){ const t=(await (await it.getType('text/plain')).text()).trim(); if(/^(https?:|data:image)/.test(t)) blob=await blobFromSrc(t); } if(blob) break; } }
     if(!blob){ say('No picture copied yet. Hold a picture on Google and tap Copy first.'); return; }
-    await setArt(sg.id,blob); closeSheet(); await refreshArt(); render(); say('Picture saved');
-  }catch(e){ say('Could not paste. Hold a picture on Google, tap Copy, then try again.'); }
+    await usePastedArt(sg,blob);
+  }catch(e){
+    if(box){ box.scrollIntoView({block:'center'}); box.focus(); box.classList.add('hot'); }
+    say('Touch and hold the dashed box, then tap Paste.');
+  }
+}
+function pasteBox(sg){
+  const box=document.createElement('div'); box.className='pastebox'; box.contentEditable='true'; box.setAttribute('inputmode','none');
+  box.dataset.ph='Or touch and hold here, then tap Paste';
+  box.addEventListener('paste',async e=>{
+    e.preventDefault();
+    const b=await blobFromPaste(e.clipboardData);
+    if(b) await usePastedArt(sg,b); else say('That was not a picture. Hold a picture on Google, tap Copy, then paste here.');
+  });
+  // Some iPhones insert the picture instead of firing a usable paste event
+  box.addEventListener('input',async()=>{
+    const img=box.querySelector('img'); box.innerHTML='';
+    if(!img) return; const b=await blobFromSrc(img.src);
+    if(b) await usePastedArt(sg,b); else say('Could not read that picture. Use Save to Photos and Choose from my photos.');
+  });
+  return box;
 }
 async function downloadImage(url){
   try{ const r=await fetch(url); if(r.ok) return await r.blob(); }catch(e){}
@@ -596,8 +643,10 @@ function artSheet(full=true){
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=f; b.append(x); return x; };
     const gq=((sg.artist?sg.artist+' ':'')+cleanTitle(sg.title)+' cover').trim();
     const ga=document.createElement('a'); ga.className='btn'; ga.href='https://www.google.com/search?tbm=isch&q='+encodeURIComponent(gq); ga.target='_blank'; ga.rel='noopener noreferrer'; ga.textContent='Find on Google Images'; b.append(ga);
-    const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='Hold the picture you like on Google, tap Copy, come back here and tap Paste copied picture. Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
-    mk('Paste copied picture', ()=>pasteArt(sg));
+    const tip=document.createElement('div'); tip.className='cnt'; tip.style.cssText='line-height:1.5;margin:-2px 0 10px'; tip.textContent='Hold the picture you like on Google, tap Copy, come back here and tap Paste copied picture (or touch and hold the dashed box and tap Paste). Or tap Save to Photos and use Choose from my photos.'; b.append(tip);
+    const pbox=pasteBox(sg);
+    mk('Paste copied picture', ()=>pasteArt(sg,pbox));
+    b.append(pbox);
     mk('Choose from my photos', ()=>{ closeSheet(); $('#artfile').click(); });
     if(full){
       mk('Add to playlist', ()=>addToSheet(sg));
