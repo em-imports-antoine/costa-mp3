@@ -312,8 +312,10 @@ function say(t){ const m=$('#msg'); m.textContent=t; m.style.display='block'; cl
 const req = r => new Promise((res,rej)=>{ r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
 const fmt = s => { if(!isFinite(s)) return '0:00'; s=Math.floor(s); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); };
 
-function openDB(){
+function openDBOnce(ms){
   return new Promise(res=>{
+    let done=false; const fin=v=>{ if(!done){ done=true; res(v); } };
+    setTimeout(()=>fin(undefined),ms); // iPhone sometimes never answers the first open
     try{
       const r = indexedDB.open('mymusic',4);
       r.onupgradeneeded = () => { const d=r.result;
@@ -322,11 +324,31 @@ function openDB(){
         if(!d.objectStoreNames.contains('lyrics')) d.createObjectStore('lyrics');
         if(!d.objectStoreNames.contains('art')) d.createObjectStore('art');
         if(!d.objectStoreNames.contains('lists')) d.createObjectStore('lists',{keyPath:'id',autoIncrement:true}); };
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => res(null);
-    }catch(e){ res(null); }
+      r.onsuccess = () => { if(done){ try{ r.result.close(); }catch(e){} return; } fin(r.result); };
+      r.onerror = () => fin(null);
+      r.onblocked = () => {};
+    }catch(e){ fin(null); }
   });
 }
+async function openDB(){
+  for(const ms of [4000,8000,12000]){
+    const d=await openDBOnce(ms);
+    if(d){ d.onclose=()=>{ if(db===d){ db=null; reopenDB(); } }; d.onversionchange=()=>{ try{ d.close(); }catch(e){} }; return d; }
+    if(d===null) return null;
+  }
+  return null;
+}
+let reopening=null;
+function reopenDB(){ if(!reopening) reopening=openDB().then(d=>{ if(d) db=d; reopening=null; return d; }); return reopening; }
+// iPhone can silently drop the storage connection while the app is in the background.
+async function ensureDB(){
+  if(reopening) await reopening;
+  if(!db) return !!(await reopenDB());
+  try{ await req(db.transaction('meta').objectStore('meta').count()); return true; }
+  catch(e){ try{ db.close(); }catch(_){} db=null; return !!(await reopenDB()); }
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && render.ready && dbWorked) ensureDB(); });
+let dbWorked=false;
 async function loadAll(){
   if(!db) return memMeta.slice();
   return req(db.transaction('meta').objectStore('meta').getAll());
@@ -842,15 +864,16 @@ async function importFiles(files, intoList){
     if(!/\.(mp3|m4a|aac|flac|wav|ogg|opus|aif|aiff|caf)$/i.test(f.name) && !(f.type||'').startsWith('audio/')){ bad++; continue; }
     const dup=songs.find(s=>s.name===f.name && s.size===f.size);
     if(dup){ skipped++; ids.push(dup.id); continue; }
+    if(dbWorked && !(await ensureDB())){ say('Saving stopped working. Close the app fully and open it again, then add the rest.'); break; }
     const p = parseName(f.name);
     const tg = /\.mp3$/i.test(f.name) ? await readTags(f) : {};
     try{
       const m = await addSong(f,{name:f.name,size:f.size,title:tg.title||p.title,artist:tg.artist||p.artist,added:Date.now()});
       if(tg.art){ try{ await setArt(m.id,tg.art); }catch(e){} }
       songs.push(m); added++; ids.push(m.id);
-    }catch(e){ say('Could not save '+f.name+' (storage full?)'); break; }
+    }catch(e){ say('Could not save '+f.name+': '+((e&&e.name)||'storage error')+'. Is the iPhone storage full?'); break; }
   }
-  resortSongs();
+  resortSongs(); markSaved();
   if(intoList){
     let n=0; for(const i of ids) if(!intoList.songIds.includes(i)){ intoList.songIds.push(i); n++; }
     if(n){ await saveList(intoList); if(ctx && view==='list' && openId===intoList.id) ctx=plSongs(intoList).map(x=>x.id); }
@@ -1089,7 +1112,7 @@ function songRow(s, playCtx, inList){
 }
 function render(){
   if(selMode && view==='lists') exitSelect();
-  if(render.ready) saveState();
+  if(render.ready){ saveState(); if(lostChecked) markSaved(); }
   const q = view==='search' ? $('#q').value.trim().toLowerCase() : '';
   const list=$('#list'); list.innerHTML='';
   $('#tSongs').classList.toggle('on',view==='songs'); $('#tSearch').classList.toggle('on',view==='search'); $('#tLists').classList.toggle('on',view==='lists'||view==='list'); $('#tEq').classList.toggle('on',view==='eq');
@@ -1386,8 +1409,18 @@ if('mediaSession' in navigator){
   h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
 }
 
+function showWarn(t){ let w=$('#warnbar'); if(!w){ w=document.createElement('div'); w.id='warnbar'; w.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);z-index:14;background:#4a1f1f;border:1px solid #ff6b6b;color:#ffd6d6;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.4'; w.onclick=()=>w.remove(); document.body.append(w); } w.textContent=t; }
+// Remember how many songs were saved, so we can tell if the iPhone cleared them.
+let lostChecked=false;
+function markSaved(){ try{ if(db) localStorage.setItem('mm_saved',JSON.stringify({n:songs.length,l:playlists.length,at:Date.now()})); }catch(e){} }
+function checkLost(){
+  lostChecked=true;
+  let m=null; try{ m=JSON.parse(localStorage.getItem('mm_saved')||'null'); }catch(e){}
+  if(m && m.n>0 && songs.length===0) showWarn('Your '+m.n+' saved songs are gone from this app\'s storage, but the app did save them. The iPhone cleared them (this can happen when the phone is low on space). Use Restore from a backup if you made one. Tap to close.');
+  else markSaved();
+}
 (async()=>{
-  db = await openDB();
+  db = await openDB(); dbWorked=!!db;
   if(themeMode==='img') applyTheme();
   askPersist();
   try{ songs = await loadAll(); }catch(e){ songs=[]; }
@@ -1397,7 +1430,8 @@ if('mediaSession' in navigator){
   try{ await restoreState(); }catch(e){}
   render(); render.ready=true;
   setTimeout(()=>migrateBlobs().catch(()=>{}),3000);
-  if(!db) say('Saving is not available here, songs will be lost when you close the page');
+  if(!db) showWarn('Saving is not working here, so songs will be gone when the app closes. Close the app fully (swipe it away) and open it again from the home screen.');
+  else checkLost();
   try{ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js'); }catch(e){}
 })();
 </script>
