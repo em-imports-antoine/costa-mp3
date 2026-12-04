@@ -221,6 +221,16 @@ a.btn{display:block;text-decoration:none;text-align:left;width:100%;margin-botto
 .fxrow .eqbtn{margin-top:0;align-self:auto;min-height:46px;justify-content:center;gap:5px;padding:8px 2px;font-size:13px;white-space:nowrap;overflow:hidden}
 .fxrow .eqbtn svg{width:18px;height:18px;flex:none}
 .fxrow .eqbtn.on{background:var(--acc);color:#04251d;border-color:var(--acc)}
+
+/* Compact controls so the cover gets the space */
+.wavewrap{height:112px;margin-top:2px}
+@media (max-height:700px){.wavewrap{height:100px}}
+.wavewrap .fctl .ib{width:48px;height:48px}
+.wavewrap .fctl .ib svg{width:24px;height:24px}
+.wavewrap .fctl .ib.big{width:70px;height:70px}
+.wavewrap .fctl .ib.big svg{width:32px;height:32px}
+.wtimes{margin-top:4px}
+#fartwrap{max-height:calc(150vw + env(safe-area-inset-top))}
 .stepper{display:flex;align-items:center;gap:10px;margin:4px 0 12px}
 .stepper .btn{width:64px;height:56px;margin:0;font-size:28px;text-align:center;padding:0;flex:none}
 .stepper .sv{flex:1;text-align:center;font-size:26px;font-weight:800}
