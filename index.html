@@ -1644,9 +1644,15 @@ $('#bkfile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) 
 
 if('mediaSession' in navigator){
   const h=(a,f)=>{ try{ navigator.mediaSession.setActionHandler(a,f); }catch(e){} };
-  h('play',()=>audio.play()); h('pause',()=>audio.pause());
-  h('previoustrack',prev); h('nexttrack',()=>next(false));
-  h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
+  // iPhone shows -10/+10 on the lock screen unless the seek buttons are switched off,
+  // so clear them and register Previous/Next track instead. iPhone can forget this when a new song starts, so set it again then.
+  const setMS=()=>{
+    h('seekbackward',null); h('seekforward',null);
+    h('play',()=>audio.play()); h('pause',()=>audio.pause());
+    h('previoustrack',()=>prev()); h('nexttrack',()=>next(false));
+    h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
+  };
+  setMS(); audio.addEventListener('play',setMS); audio.addEventListener('loadedmetadata',setMS);
 }
 
 function showWarn(t){ let w=$('#warnbar'); if(!w){ w=document.createElement('div'); w.id='warnbar'; w.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);z-index:14;background:#4a1f1f;border:1px solid #ff6b6b;color:#ffd6d6;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.4'; w.onclick=()=>w.remove(); document.body.append(w); } w.textContent=t; }
