@@ -63,6 +63,7 @@ input[type=range]{flex:1;accent-color:var(--acc);height:28px}
 .sh input[type=text]{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:16px;margin-bottom:8px}
 #bar{display:flex;align-items:center;gap:10px;cursor:pointer}
 #bar .mi{flex:1;min-width:0}
+#bar .ib{padding:7px}
 #mart{width:46px;height:46px;border-radius:10px;background:#223347;object-fit:cover;flex:none}
 .row .th{width:46px;height:46px;border-radius:10px;background:#223347;object-fit:cover;flex:none}
 #full{position:fixed;inset:0;z-index:8;transform:translateY(105%);transition:transform .3s ease;background:#0b1118;overflow:hidden}
@@ -260,6 +261,7 @@ header .btn{flex:none;white-space:nowrap}
   <img id="mart" alt="">
   <div class="mi"><div id="np">Nothing playing</div><div id="npa"></div></div>
   <div id="mprog"><div id="mfill"></div></div>
+  <button class="ib" id="mprev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
   <button class="ib" id="mplay" aria-label="Play"><svg viewBox="0 0 24 24" id="mpi"><path d="M8 5v14l11-7z"/></svg></button>
   <button class="ib" id="mnext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg></button>
 </div>
@@ -310,7 +312,11 @@ header .btn{flex:none;white-space:nowrap}
 <input type="file" id="artfile" accept="image/*" hidden>
 <audio id="a" playsinline preload="auto"></audio>
 <script type="text/plain" id="pitchwl">
-const N=2048,H=N>>1,OS=4,ST=N/OS,LAT=N-ST,EX=2*Math.PI*ST/N,TP=2*Math.PI;
+// Pitch shift = phase-vocoder time stretch (by the pitch ratio) followed by resampling back to normal speed.
+// Each partial keeps its exact frequency (no bin rounding), so bass notes stay steady.
+// Large 4096 window with 8x overlap, identity phase locking, both channels rotated together (stereo image kept),
+// and phase resets above ~180 Hz on drum hits so beats stay punchy while the bass keeps flowing.
+const N=4096,H=N>>1,HS=512,TP=2*Math.PI,RM=32767,ZM=32767,PZ=1024;
 const WIN=new Float32Array(N);for(let k=0;k<N;k++)WIN[k]=.5-.5*Math.cos(TP*k/N);
 const BR=new Uint16Array(N);for(let i=0,j=0;i<N;i++){BR[i]=j;let b=N>>1;while(j&b){j^=b;b>>=1;}j|=b;}
 const CS=new Float32Array(H),SN=new Float32Array(H);for(let k=0;k<H;k++){CS[k]=Math.cos(TP*k/N);SN[k]=Math.sin(TP*k/N);}
@@ -320,39 +326,68 @@ function fft(re,im,sign){
     for(let s=0;s<N;s+=size)for(let k=0;k<half;k++){const c=CS[k*step],sn=sign*SN[k*step],a=s+k,b=a+half;
       const tr=re[b]*c-im[b]*sn,ti=re[b]*sn+im[b]*c;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti;}}
 }
-class Ch{constructor(){this.inF=new Float32Array(N);this.outF=new Float32Array(N);this.acc=new Float32Array(2*N);this.re=new Float32Array(N);this.im=new Float32Array(N);
-  this.lp=new Float32Array(H+1);this.sp=new Float32Array(H+1);this.am=new Float32Array(H+1);this.af=new Float32Array(H+1);this.sm=new Float32Array(H+1);this.sf=new Float32Array(H+1);this.ap=new Float32Array(H+1);this.src=new Int32Array(H+1);this.bm=new Float32Array(H+1);this.pk=new Int32Array(H+1);this.rv=LAT;}
-  frame(r){const{re,im,inF,lp,sp,am,af,sm,sf,acc}=this;
-    for(let k=0;k<N;k++){re[k]=inF[k]*WIN[k];im[k]=0;}
+function wrap(x){return x-TP*Math.round(x/TP);}
+class Stretch{
+  constructor(sr){this.cut=Math.round(180*N/sr);this.inL=new Float32Array(RM+1);this.inR=new Float32Array(RM+1);this.zL=new Float32Array(ZM+1);this.zR=new Float32Array(ZM+1);
+    this.re=new Float32Array(N);this.im=new Float32Array(N);this.acL=new Float32Array(N);this.acR=new Float32Array(N);
+    this.mag=new Float32Array(H+1);this.ph=new Float32Array(H+1);this.pm=new Float32Array(H+1);this.pp=new Float32Array(H+1);this.ps=new Float32Array(H+1);
+    this.rc=new Float32Array(H+1);this.rs=new Float32Array(H+1);this.pk=new Int32Array(H+1);this.reset();}
+  reset(){this.inL.fill(0);this.inR.fill(0);this.zL.fill(0);this.zR.fill(0);this.acL.fill(0);this.acR.fill(0);this.w=N;this.a=0;this.pa=-1;this.ze=PZ;this.zp=0;this.pf=0;this.last=[0,0];}
+  frame(r){
+    const{re,im,inL,inR,mag,ph,pm,pp,ps,rc,rs,pk}=this,ai=Math.floor(this.a);
+    for(let n=0;n<N;n++){const i=(ai+n)&RM,w=WIN[n];re[n]=inL[i]*w;im[n]=inR[i]*w;}
     fft(re,im,-1);
-    for(let k=0;k<=H;k++){const m=2*Math.sqrt(re[k]*re[k]+im[k]*im[k]),ph=Math.atan2(im[k],re[k]);let t=ph-lp[k];lp[k]=ph;this.ap[k]=ph;t-=k*EX;
-      let q=Math.trunc(t/Math.PI);if(q>=0)q+=q&1;else q-=q&1;t-=Math.PI*q;am[k]=m;af[k]=k+OS*t/TP;}
-    const{ap,src,bm,pk}=this;sm.fill(0);sf.fill(0);bm.fill(0);src.fill(-1);
-    for(let k=0;k<=H;k++){const i=Math.round(k*r);if(i<=H){sm[i]+=am[k];if(am[k]>bm[i]){bm[i]=am[k];sf[i]=af[k]*r;src[i]=k;}}}
-    // peaks of the shifted spectrum; every other bin keeps its phase relative to the nearest peak (phase locking)
-    let np=0;for(let k=1;k<H;k++)if(src[k]>=0&&sm[k]>sm[k-1]&&sm[k]>=sm[k+1])pk[np++]=k;
-    for(let j=0;j<np;j++){const k=pk[j];sp[k]+=TP*(sf[k]-k)/OS+k*EX;}
-    let j=0;
-    for(let k=0;k<=H;k++){
-      while(j<np-1&&Math.abs(pk[j+1]-k)<Math.abs(pk[j]-k))j++;
-      let p;if(np===0||src[k]<0){sp[k]+=TP*(sf[k]-k)/OS+k*EX;p=sp[k];}
-      else{const q=pk[j];if(q!==k){p=sp[q]+ap[src[k]]-ap[src[q]];sp[k]=p;}else p=sp[k];}
-      re[k]=sm[k]*Math.cos(p);im[k]=sm[k]*Math.sin(p);}
-    for(let k=H+1;k<N;k++){re[k]=0;im[k]=0;}
+    // mid spectrum M = L+R from the packed stereo FFT
+    let up=0,cnt=0;
+    for(let k=0;k<=H;k++){const j=(N-k)&(N-1),ar=re[k],ai2=im[k],br=re[j],bi=-im[j];
+      const lr=(ar+br)/2,li=(ai2+bi)/2,rr=(ai2-bi)/2,ri=-(ar-br)/2,mr=lr+rr,mi=li+ri;
+      const m=Math.sqrt(mr*mr+mi*mi);mag[k]=m;ph[k]=Math.atan2(mi,mr);
+      if(m>1e-4){cnt++;if(m>1.41*pm[k])up++;}}
+    const frac=cnt?up/cnt:0,hit=frac>.35&&frac>this.pf;this.pf=frac;
+    const hop=ai-this.pa,first=this.pa<0||hop<=0;
+    let np=0;for(let k=1;k<H;k++){const m=mag[k];if(m>mag[k-1]&&m>=mag[k+1]&&(k<2||m>mag[k-2])&&(k>H-3||m>=mag[k+2]))pk[np++]=k;}
+    // each bin follows the phase rotation of its peak region (boundary = lowest bin between two peaks)
+    let lo=0;
+    for(let j=0;j<np;j++){const p=pk[j];let hi=H+1;
+      if(j<np-1){const q=pk[j+1];hi=p;for(let k=p+1;k<q;k++)if(mag[k]<mag[hi])hi=k;hi++;}
+      let s;
+      if(first||(hit&&p>=this.cut))s=ph[p];
+      else{const om=TP*p/N,d=wrap(ph[p]-pp[p]-om*hop);s=ps[p]+(om+d/hop)*HS;}
+      const t=wrap(s-ph[p]),c=Math.cos(t),sn=Math.sin(t);
+      for(let k=lo;k<hi;k++){rc[k]=c;rs[k]=sn;ps[k]=wrap(ph[k]+t);}
+      lo=hi;}
+    if(np===0)for(let k=0;k<=H;k++){rc[k]=1;rs[k]=0;ps[k]=ph[k];}
+    rc[0]=1;rs[0]=0;rc[H]=1;rs[H]=0;
+    for(let k=0;k<=H;k++){const c=rc[k],s=rs[k];let x=re[k],y=im[k];re[k]=x*c-y*s;im[k]=x*s+y*c;
+      if(k>0&&k<H){const j=N-k;x=re[j];y=im[j];re[j]=x*c+y*s;im[j]=y*c-x*s;}}
     fft(re,im,1);
-    const g=2/(H*OS*1.5);for(let k=0;k<N;k++)acc[k]+=g*WIN[k]*re[k];
-    this.outF.set(acc.subarray(0,ST));acc.copyWithin(0,ST,2*N);acc.fill(0,2*N-ST);
-    inF.copyWithin(0,ST,N);
-    for(let k=0;k<=H;k++){sp[k]%=TP;}
+    const{acL,acR,zL,zR}=this,g=1/(N*3*N/(8*HS));
+    for(let n=0;n<N;n++){const w=WIN[n]*g;acL[n]+=re[n]*w;acR[n]+=im[n]*w;}
+    for(let n=0;n<HS;n++){const i=(this.ze+n)&ZM;zL[i]=acL[n];zR[i]=acR[n];}
+    this.ze+=HS;acL.copyWithin(0,HS);acL.fill(0,N-HS);acR.copyWithin(0,HS);acR.fill(0,N-HS);
+    pm.set(mag);pp.set(ph);this.pa=ai;this.a+=HS/r;
   }
-  run(x,y,r){for(let n=0;n<x.length;n++){this.inF[this.rv]=x[n];y[n]=this.outF[this.rv-LAT];if(++this.rv>=N){this.rv=LAT;this.frame(r);}}}
+  run(xl,xr,yl,yr,r){
+    const{inL,inR,zL,zR}=this;
+    for(let n=0;n<xl.length;n++){
+      inL[this.w&RM]=xl[n];inR[this.w&RM]=xr[n];this.w++;
+      while(this.zp+3>this.ze&&Math.floor(this.a)+N<=this.w)this.frame(r);
+      if(this.zp+3>this.ze){yl[n]=this.last[0];yr[n]=this.last[1];continue;}
+      const i=Math.floor(this.zp),f=this.zp-i;
+      for(let c=0;c<2;c++){const z=c?zR:zL,a=z[(i-1)&ZM],b=z[i&ZM],d=z[(i+1)&ZM],e=z[(i+2)&ZM];
+        const v=b+.5*f*(d-a+f*(2*a-5*b+4*d-e+f*(3*(b-d)+e-a)));(c?yr:yl)[n]=v;this.last[c]=v;}
+      this.zp+=r;
+      if(this.ze-this.zp>PZ+3*HS)this.zp+=r*.002*(this.ze-this.zp-PZ-HS)/HS;
+    }
+  }
 }
 class CostaPitch extends AudioWorkletProcessor{
   static get parameterDescriptors(){return[{name:'ratio',defaultValue:1,minValue:.25,maxValue:4,automationRate:'k-rate'}];}
-  constructor(){super();this.c=[new Ch(),new Ch()];}
+  constructor(){super();this.s=new Stretch(sampleRate);this.idle=true;this.port.onmessage=()=>this.s.reset();}
   process(ins,outs,p){const i=ins[0],o=outs[0],r=p.ratio[0];if(!o||!o.length)return true;
-    if(!i||!i.length){for(const c of o)c.fill(0);return true;}
-    for(let c=0;c<o.length;c++)this.c[c&1].run(i[Math.min(c,i.length-1)],o[c],r);
+    if(!i||!i.length){for(const c of o)c.fill(0);if(!this.idle){this.idle=true;this.s.reset();}return true;}
+    this.idle=false;
+    const l=i[0],rr=i[1]||i[0];this.s.run(l,rr,o[0],o[1]||new Float32Array(l.length),r);
     return true;}
 }
 registerProcessor('costa-pitch',CostaPitch);
@@ -818,12 +853,53 @@ function artSheet(full=true){
     if(artCache.get(sg.id)) mk('Remove picture', async()=>{ await clearArt(sg.id); closeSheet(); await refreshArt(); render(); });
   });
 }
+// ---- Cover change animation ----
+// The old cover flies off to the side and tilts away, the new one rises from behind with a little spring,
+// the blurred background fades across, and the song title slides in. Same for the small cover in the bottom bar.
+let artShown=null, artDir=-1, artOut=false, artSafety=0;
+const calm=()=>{ try{ return matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(e){ return false; } };
+function ghostOf(el, host){
+  const g=el.cloneNode(true); g.removeAttribute('id'); g.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));
+  g.style.cssText+=';position:absolute;margin:0;left:'+el.offsetLeft+'px;top:'+el.offsetTop+'px;width:'+el.offsetWidth+'px;height:'+el.offsetHeight+'px;pointer-events:none;z-index:3;transition:none';
+  (host||el.parentNode).append(g); return g;
+}
+function artLaunch(dir, from){
+  if(artOut || calm()) return; artOut=true;
+  const full=$('#full').classList.contains('open'), fw=$('#fartwrap'), ma=$('#mart'), fly=(g,keys,opt)=>{ const a=g.animate(keys,Object.assign({fill:'forwards'},opt)); a.onfinish=()=>g.remove(); setTimeout(()=>g.remove(),opt.duration+400); };
+  if(full && fw.style.display!=='none' && fw.offsetWidth){
+    const g=ghostOf(fw), W=fw.offsetWidth, t0=from||'none';
+    fly(g,[{transform:t0,opacity:1},{transform:'translateX('+(dir*W*1.2)+'px) translateY(-30px) rotate('+(dir*16)+'deg) scale(.86)',opacity:0}],{duration:460,easing:'cubic-bezier(.3,.6,.4,1)'});
+    fw.style.transition='none'; fw.style.transform=''; fw.style.opacity='0';
+    const bg=$('#fbg'), bgg=bg.cloneNode(false); bgg.removeAttribute('id'); bg.after(bgg);
+    fly(bgg,[{opacity:1},{opacity:0}],{duration:700,easing:'ease-in-out'});
+  }
+  if(ma.offsetWidth){
+    const g=ghostOf(ma);
+    fly(g,[{transform:'none',opacity:1},{transform:'translateX('+(dir*36)+'px) rotate('+(dir*10)+'deg) scale(.6)',opacity:0}],{duration:320,easing:'cubic-bezier(.4,0,.6,1)'});
+    ma.style.opacity='0';
+  }
+  clearTimeout(artSafety); artSafety=setTimeout(()=>{ if(artOut){ artOut=false; $('#fartwrap').style.opacity=''; $('#mart').style.opacity=''; } },2500);
+}
+async function artLand(dir){
+  if(!artOut) return; artOut=false; clearTimeout(artSafety);
+  const fw=$('#fartwrap'), fa=$('#fart'), ma=$('#mart');
+  try{ await Promise.race([Promise.all([fa.hidden?0:fa.decode(), ma.decode()]).catch(()=>{}), new Promise(r=>setTimeout(r,350))]); }catch(e){}
+  const spring=[{transform:'translateX('+(-dir*46)+'px) scale(.8)',opacity:0},{offset:.55,transform:'translateX('+(dir*4)+'px) scale(1.035)',opacity:1},{offset:.8,transform:'scale(.992)',opacity:1},{transform:'none',opacity:1}];
+  fw.style.opacity=''; ma.style.opacity=''; fw.style.transition='';
+  if(fw.offsetWidth) fw.animate(spring,{duration:720,easing:'ease-out'});
+  ma.animate([{transform:'translateX('+(-dir*24)+'px) scale(.55) rotate('+(-dir*8)+'deg)',opacity:0},{offset:.6,transform:'scale(1.08)',opacity:1},{transform:'none',opacity:1}],{duration:520,easing:'ease-out'});
+  ['#fnp','#fnpa','#bar .mi'].forEach((q,i)=>{ const el=$(q); if(el && el.offsetWidth) el.animate([{transform:'translateX('+(-dir*28)+'px)',opacity:0},{transform:'none',opacity:1}],{duration:420,delay:60+i*40,easing:'cubic-bezier(.2,.8,.3,1)',fill:'backwards'}); });
+}
 async function refreshArt(){
   const u = curId!=null ? await artURL(curId) : null;
   const fa=$('#fart'), ma=$('#mart');
+  const changed = artShown!=null && curId!=null && curId!==artShown, dir=artDir;
+  if(changed) artLaunch(dir); else if(artOut && curId===artShown){ artOut=false; $('#fartwrap').style.opacity=''; ma.style.opacity=''; }
+  if(curId!=null) artShown=curId; artDir=-1;
   if(u){ fa.src=u; fa.hidden=false; $('#fph').style.display='none'; ma.src=u; tint(u); $('#fbg').style.backgroundImage='url('+u+')'; }
   else { fa.hidden=true; fa.removeAttribute('src'); $('#fph').style.display=''; ma.src=PH; tint(null); $('#fbg').style.backgroundImage='none'; }
   artU=u||null; applyBg();
+  if(changed) artLand(dir);
   if('mediaSession' in navigator && curId!=null){
     const sg=songs.find(x=>x.id===curId); if(sg){ try{ navigator.mediaSession.metadata=new MediaMetadata({title:sg.title,artist:sg.artist||'',album:'Costa MP3 Player',artwork:[{src:u||'icon-512.png',sizes:'512x512',type:u?'image/jpeg':'image/png'}]}); }catch(e){} }
   }
@@ -843,7 +919,7 @@ async function refreshArt(){
       mode = (onArt && Math.abs(dx)>Math.abs(dy)) ? 'h' : (dy>0 ? 'v' : 'none');
     }
     if(mode==='v'){ f.style.transition='none'; f.style.transform='translateY('+Math.max(0,dy)+'px)'; if(e.cancelable) e.preventDefault(); }
-    else if(mode==='h'){ art.style.transition='none'; art.style.transform='translateX('+dx+'px)'; art.style.opacity=String(1-Math.min(.6,Math.abs(dx)/500)); if(e.cancelable) e.preventDefault(); }
+    else if(mode==='h'){ art.style.transition='none'; art.style.transform='translateX('+dx+'px) rotate('+(dx/40)+'deg) scale('+(1-Math.min(.08,Math.abs(dx)/3000))+')'; art.style.opacity=String(1-Math.min(.5,Math.abs(dx)/600)); if(e.cancelable) e.preventDefault(); }
   },{passive:false});
   f.addEventListener('touchcancel',()=>{ y0=null; mode=null; if(!busy) reset(); });
   f.addEventListener('touchend',async()=>{
@@ -851,14 +927,11 @@ async function refreshArt(){
     if(m==='v'){ f.style.transition=''; f.style.transform=''; if(dy>110) closeFull(); return; }
     if(m!=='h') return;
     if(Math.abs(dx)>80 && order.length>1){
-      busy=true; const dir=dx<0?-1:1, W=art.offsetWidth+40;
-      art.style.transition='transform .16s ease-in, opacity .16s'; art.style.transform='translateX('+(dir*W)+'px)'; art.style.opacity='0';
-      await new Promise(r=>setTimeout(r,160));
+      busy=true; const dir=dx<0?-1:1;
+      artLaunch(dir, art.style.transform);
+      if(!artOut){ art.style.transition=''; art.style.transform=''; art.style.opacity=''; }
       try{ await (dir<0 ? next(false) : prevTrack()); }catch(e){}
-      art.style.transition='none'; art.style.transform='translateX('+(-dir*W)+'px)'; art.style.opacity='0';
-      void art.offsetWidth;
-      art.style.transition='transform .22s ease-out, opacity .22s'; art.style.transform=''; art.style.opacity='';
-      setTimeout(()=>{ art.style.transition=''; busy=false; },240);
+      setTimeout(()=>{ busy=false; },300);
     } else {
       art.style.transition='transform .18s, opacity .18s'; art.style.transform=''; art.style.opacity='';
       setTimeout(()=>{ art.style.transition=''; },200);
@@ -1099,7 +1172,7 @@ function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch((
 try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
 // ---- Speed and pitch (independent) ----
 // Speed: the audio element's own playbackRate, with pitch kept (preservesPitch).
-// Pitch: a phase-vocoder AudioWorklet placed before the equalizer; it is only in the chain when pitch is not 0.
+// Pitch: an AudioWorklet (phase-vocoder time stretch, then resampling) placed before the equalizer; it is only in the chain when pitch is not 0.
 let speedV=1, pitchV=0;
 try{ const ps=JSON.parse(localStorage.getItem('mm_ps')||'null'); if(ps){ speedV=Math.min(2,Math.max(0.5,Number(ps.speed)||1)); pitchV=Math.min(12,Math.max(-12,Math.round((Number(ps.pitch)||0)*10)/10)); } }catch(e){}
 function savePS(){ try{ localStorage.setItem('mm_ps',JSON.stringify({speed:speedV,pitch:pitchV})); }catch(e){} }
@@ -1144,7 +1217,7 @@ async function applyPitch(){
   if(!on && g.psOn){ applyPitch.off=setTimeout(()=>{ if(pitchV===0 && g.psOn){ try{ g.src.disconnect(); }catch(e){} g.src.connect(g.pre); g.psOn=false; } },600); return; }
   if(on===!!g.psOn) return;
   try{ g.src.disconnect(); }catch(e){}
-  if(on && g.ps) g.src.connect(g.ps); else g.src.connect(g.pre);
+  if(on && g.ps){ try{ g.ps.port.postMessage('reset'); }catch(e){} g.src.connect(g.ps); } else g.src.connect(g.pre);
   g.psOn=on;
 }
 function fxLabels(){
@@ -1461,17 +1534,17 @@ window.addEventListener('pagehide',saveState);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveState(); });
 
 function next(auto){
-  if(!order.length) return;
+  if(!order.length) return; artDir=-1;
   if(auto && repeat===2){ audio.currentTime=0; audio.play(); return; }
   let p = pos+1;
   if(p>=order.length){ if(repeat===1||!auto) p=0; else { audio.pause(); setPlayIcon(false); return; } }
   return playById(order[p]);
 }
-function prevTrack(){ if(!order.length) return; return playById(order[pos>0?pos-1:order.length-1]); }
+function prevTrack(){ if(!order.length) return; artDir=1; return playById(order[pos>0?pos-1:order.length-1]); }
 function prev(){
   if(!order.length) return;
   if(audio.currentTime>3){ audio.currentTime=0; return; }
-  playById(order[pos>0?pos-1:order.length-1]);
+  artDir=1; playById(order[pos>0?pos-1:order.length-1]);
 }
 function toggle(){
   if(curId==null){ if(order.length) playById(order[0]); return; }
@@ -1497,6 +1570,7 @@ audio.addEventListener('loadedmetadata',()=>{
 
 $('#mplay').onclick=e=>{ e.stopPropagation(); toggle(); };
 $('#mnext').onclick=e=>{ e.stopPropagation(); next(false); };
+$('#mprev').onclick=e=>{ e.stopPropagation(); prevTrack(); };
 $('#bar').onclick=()=>{ if(curId!=null) openFull(); };
 $('#lyrx').onclick=hideLyrics;
 $('#fmore').onclick=moreSheet;
