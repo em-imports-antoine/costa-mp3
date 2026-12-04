@@ -159,7 +159,9 @@ header .btn{padding:7px 12px;font-size:14px}
 #list{padding:0 14px 8px}
 #fartwrap,#lyrbox{width:calc(100% + 44px);margin:6px -22px 12px;aspect-ratio:auto;flex:1 1 auto;min-height:260px;max-height:112vw;border-radius:18px}
 #fart{height:100%}
-#fnp{font-size:17px;margin-bottom:0;line-height:1.3}
+#fartwrap{margin-top:calc(-8px - env(safe-area-inset-top));border-radius:0 0 22px 22px;max-height:calc(118vw + env(safe-area-inset-top))}
+.fin>*:not(#fartwrap):not(#lyrbox){flex-shrink:0}
+#fnp{font-size:19px;margin:2px 0 0;line-height:1.35;padding:2px 4px}
 #fnpa{font-size:13px;min-height:16px;margin-bottom:2px}
 .frow{margin:2px 0}
 .wavewrap{margin-top:4px}
@@ -312,11 +314,7 @@ header .btn{flex:none;white-space:nowrap}
 <input type="file" id="artfile" accept="image/*" hidden>
 <audio id="a" playsinline preload="auto"></audio>
 <script type="text/plain" id="pitchwl">
-// Pitch shift = phase-vocoder time stretch (by the pitch ratio) followed by resampling back to normal speed.
-// Each partial keeps its exact frequency (no bin rounding), so bass notes stay steady.
-// Large 4096 window with 8x overlap, identity phase locking, both channels rotated together (stereo image kept),
-// and phase resets above ~180 Hz on drum hits so beats stay punchy while the bass keeps flowing.
-const N=4096,H=N>>1,HS=512,TP=2*Math.PI,RM=32767,ZM=32767,PZ=1024;
+const N=2048,H=N>>1,OS=4,ST=N/OS,LAT=N-ST,EX=2*Math.PI*ST/N,TP=2*Math.PI;
 const WIN=new Float32Array(N);for(let k=0;k<N;k++)WIN[k]=.5-.5*Math.cos(TP*k/N);
 const BR=new Uint16Array(N);for(let i=0,j=0;i<N;i++){BR[i]=j;let b=N>>1;while(j&b){j^=b;b>>=1;}j|=b;}
 const CS=new Float32Array(H),SN=new Float32Array(H);for(let k=0;k<H;k++){CS[k]=Math.cos(TP*k/N);SN[k]=Math.sin(TP*k/N);}
@@ -326,68 +324,39 @@ function fft(re,im,sign){
     for(let s=0;s<N;s+=size)for(let k=0;k<half;k++){const c=CS[k*step],sn=sign*SN[k*step],a=s+k,b=a+half;
       const tr=re[b]*c-im[b]*sn,ti=re[b]*sn+im[b]*c;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti;}}
 }
-function wrap(x){return x-TP*Math.round(x/TP);}
-class Stretch{
-  constructor(sr){this.cut=Math.round(180*N/sr);this.inL=new Float32Array(RM+1);this.inR=new Float32Array(RM+1);this.zL=new Float32Array(ZM+1);this.zR=new Float32Array(ZM+1);
-    this.re=new Float32Array(N);this.im=new Float32Array(N);this.acL=new Float32Array(N);this.acR=new Float32Array(N);
-    this.mag=new Float32Array(H+1);this.ph=new Float32Array(H+1);this.pm=new Float32Array(H+1);this.pp=new Float32Array(H+1);this.ps=new Float32Array(H+1);
-    this.rc=new Float32Array(H+1);this.rs=new Float32Array(H+1);this.pk=new Int32Array(H+1);this.reset();}
-  reset(){this.inL.fill(0);this.inR.fill(0);this.zL.fill(0);this.zR.fill(0);this.acL.fill(0);this.acR.fill(0);this.w=N;this.a=0;this.pa=-1;this.ze=PZ;this.zp=0;this.pf=0;this.last=[0,0];}
-  frame(r){
-    const{re,im,inL,inR,mag,ph,pm,pp,ps,rc,rs,pk}=this,ai=Math.floor(this.a);
-    for(let n=0;n<N;n++){const i=(ai+n)&RM,w=WIN[n];re[n]=inL[i]*w;im[n]=inR[i]*w;}
+class Ch{constructor(){this.inF=new Float32Array(N);this.outF=new Float32Array(N);this.acc=new Float32Array(2*N);this.re=new Float32Array(N);this.im=new Float32Array(N);
+  this.lp=new Float32Array(H+1);this.sp=new Float32Array(H+1);this.am=new Float32Array(H+1);this.af=new Float32Array(H+1);this.sm=new Float32Array(H+1);this.sf=new Float32Array(H+1);this.ap=new Float32Array(H+1);this.src=new Int32Array(H+1);this.bm=new Float32Array(H+1);this.pk=new Int32Array(H+1);this.rv=LAT;}
+  frame(r){const{re,im,inF,lp,sp,am,af,sm,sf,acc}=this;
+    for(let k=0;k<N;k++){re[k]=inF[k]*WIN[k];im[k]=0;}
     fft(re,im,-1);
-    // mid spectrum M = L+R from the packed stereo FFT
-    let up=0,cnt=0;
-    for(let k=0;k<=H;k++){const j=(N-k)&(N-1),ar=re[k],ai2=im[k],br=re[j],bi=-im[j];
-      const lr=(ar+br)/2,li=(ai2+bi)/2,rr=(ai2-bi)/2,ri=-(ar-br)/2,mr=lr+rr,mi=li+ri;
-      const m=Math.sqrt(mr*mr+mi*mi);mag[k]=m;ph[k]=Math.atan2(mi,mr);
-      if(m>1e-4){cnt++;if(m>1.41*pm[k])up++;}}
-    const frac=cnt?up/cnt:0,hit=frac>.35&&frac>this.pf;this.pf=frac;
-    const hop=ai-this.pa,first=this.pa<0||hop<=0;
-    let np=0;for(let k=1;k<H;k++){const m=mag[k];if(m>mag[k-1]&&m>=mag[k+1]&&(k<2||m>mag[k-2])&&(k>H-3||m>=mag[k+2]))pk[np++]=k;}
-    // each bin follows the phase rotation of its peak region (boundary = lowest bin between two peaks)
-    let lo=0;
-    for(let j=0;j<np;j++){const p=pk[j];let hi=H+1;
-      if(j<np-1){const q=pk[j+1];hi=p;for(let k=p+1;k<q;k++)if(mag[k]<mag[hi])hi=k;hi++;}
-      let s;
-      if(first||(hit&&p>=this.cut))s=ph[p];
-      else{const om=TP*p/N,d=wrap(ph[p]-pp[p]-om*hop);s=ps[p]+(om+d/hop)*HS;}
-      const t=wrap(s-ph[p]),c=Math.cos(t),sn=Math.sin(t);
-      for(let k=lo;k<hi;k++){rc[k]=c;rs[k]=sn;ps[k]=wrap(ph[k]+t);}
-      lo=hi;}
-    if(np===0)for(let k=0;k<=H;k++){rc[k]=1;rs[k]=0;ps[k]=ph[k];}
-    rc[0]=1;rs[0]=0;rc[H]=1;rs[H]=0;
-    for(let k=0;k<=H;k++){const c=rc[k],s=rs[k];let x=re[k],y=im[k];re[k]=x*c-y*s;im[k]=x*s+y*c;
-      if(k>0&&k<H){const j=N-k;x=re[j];y=im[j];re[j]=x*c+y*s;im[j]=y*c-x*s;}}
+    for(let k=0;k<=H;k++){const m=2*Math.sqrt(re[k]*re[k]+im[k]*im[k]),ph=Math.atan2(im[k],re[k]);let t=ph-lp[k];lp[k]=ph;this.ap[k]=ph;t-=k*EX;
+      let q=Math.trunc(t/Math.PI);if(q>=0)q+=q&1;else q-=q&1;t-=Math.PI*q;am[k]=m;af[k]=k+OS*t/TP;}
+    const{ap,src,bm,pk}=this;sm.fill(0);sf.fill(0);bm.fill(0);src.fill(-1);
+    for(let k=0;k<=H;k++){const i=Math.round(k*r);if(i<=H){sm[i]+=am[k];if(am[k]>bm[i]){bm[i]=am[k];sf[i]=af[k]*r;src[i]=k;}}}
+    // peaks of the shifted spectrum; every other bin keeps its phase relative to the nearest peak (phase locking)
+    let np=0;for(let k=1;k<H;k++)if(src[k]>=0&&sm[k]>sm[k-1]&&sm[k]>=sm[k+1])pk[np++]=k;
+    for(let j=0;j<np;j++){const k=pk[j];sp[k]+=TP*(sf[k]-k)/OS+k*EX;}
+    let j=0;
+    for(let k=0;k<=H;k++){
+      while(j<np-1&&Math.abs(pk[j+1]-k)<Math.abs(pk[j]-k))j++;
+      let p;if(np===0||src[k]<0){sp[k]+=TP*(sf[k]-k)/OS+k*EX;p=sp[k];}
+      else{const q=pk[j];if(q!==k){p=sp[q]+ap[src[k]]-ap[src[q]];sp[k]=p;}else p=sp[k];}
+      re[k]=sm[k]*Math.cos(p);im[k]=sm[k]*Math.sin(p);}
+    for(let k=H+1;k<N;k++){re[k]=0;im[k]=0;}
     fft(re,im,1);
-    const{acL,acR,zL,zR}=this,g=1/(N*3*N/(8*HS));
-    for(let n=0;n<N;n++){const w=WIN[n]*g;acL[n]+=re[n]*w;acR[n]+=im[n]*w;}
-    for(let n=0;n<HS;n++){const i=(this.ze+n)&ZM;zL[i]=acL[n];zR[i]=acR[n];}
-    this.ze+=HS;acL.copyWithin(0,HS);acL.fill(0,N-HS);acR.copyWithin(0,HS);acR.fill(0,N-HS);
-    pm.set(mag);pp.set(ph);this.pa=ai;this.a+=HS/r;
+    const g=2/(H*OS*1.5);for(let k=0;k<N;k++)acc[k]+=g*WIN[k]*re[k];
+    this.outF.set(acc.subarray(0,ST));acc.copyWithin(0,ST,2*N);acc.fill(0,2*N-ST);
+    inF.copyWithin(0,ST,N);
+    for(let k=0;k<=H;k++){sp[k]%=TP;}
   }
-  run(xl,xr,yl,yr,r){
-    const{inL,inR,zL,zR}=this;
-    for(let n=0;n<xl.length;n++){
-      inL[this.w&RM]=xl[n];inR[this.w&RM]=xr[n];this.w++;
-      while(this.zp+3>this.ze&&Math.floor(this.a)+N<=this.w)this.frame(r);
-      if(this.zp+3>this.ze){yl[n]=this.last[0];yr[n]=this.last[1];continue;}
-      const i=Math.floor(this.zp),f=this.zp-i;
-      for(let c=0;c<2;c++){const z=c?zR:zL,a=z[(i-1)&ZM],b=z[i&ZM],d=z[(i+1)&ZM],e=z[(i+2)&ZM];
-        const v=b+.5*f*(d-a+f*(2*a-5*b+4*d-e+f*(3*(b-d)+e-a)));(c?yr:yl)[n]=v;this.last[c]=v;}
-      this.zp+=r;
-      if(this.ze-this.zp>PZ+3*HS)this.zp+=r*.002*(this.ze-this.zp-PZ-HS)/HS;
-    }
-  }
+  run(x,y,r){for(let n=0;n<x.length;n++){this.inF[this.rv]=x[n];y[n]=this.outF[this.rv-LAT];if(++this.rv>=N){this.rv=LAT;this.frame(r);}}}
 }
 class CostaPitch extends AudioWorkletProcessor{
   static get parameterDescriptors(){return[{name:'ratio',defaultValue:1,minValue:.25,maxValue:4,automationRate:'k-rate'}];}
-  constructor(){super();this.s=new Stretch(sampleRate);this.idle=true;this.port.onmessage=()=>this.s.reset();}
+  constructor(){super();this.c=[new Ch(),new Ch()];}
   process(ins,outs,p){const i=ins[0],o=outs[0],r=p.ratio[0];if(!o||!o.length)return true;
-    if(!i||!i.length){for(const c of o)c.fill(0);if(!this.idle){this.idle=true;this.s.reset();}return true;}
-    this.idle=false;
-    const l=i[0],rr=i[1]||i[0];this.s.run(l,rr,o[0],o[1]||new Float32Array(l.length),r);
+    if(!i||!i.length){for(const c of o)c.fill(0);return true;}
+    for(let c=0;c<o.length;c++)this.c[c&1].run(i[Math.min(c,i.length-1)],o[c],r);
     return true;}
 }
 registerProcessor('costa-pitch',CostaPitch);
@@ -1172,7 +1141,7 @@ function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch((
 try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
 // ---- Speed and pitch (independent) ----
 // Speed: the audio element's own playbackRate, with pitch kept (preservesPitch).
-// Pitch: an AudioWorklet (phase-vocoder time stretch, then resampling) placed before the equalizer; it is only in the chain when pitch is not 0.
+// Pitch: a phase-vocoder AudioWorklet placed before the equalizer; it is only in the chain when pitch is not 0.
 let speedV=1, pitchV=0;
 try{ const ps=JSON.parse(localStorage.getItem('mm_ps')||'null'); if(ps){ speedV=Math.min(2,Math.max(0.5,Number(ps.speed)||1)); pitchV=Math.min(12,Math.max(-12,Math.round((Number(ps.pitch)||0)*10)/10)); } }catch(e){}
 function savePS(){ try{ localStorage.setItem('mm_ps',JSON.stringify({speed:speedV,pitch:pitchV})); }catch(e){} }
@@ -1217,13 +1186,24 @@ async function applyPitch(){
   if(!on && g.psOn){ applyPitch.off=setTimeout(()=>{ if(pitchV===0 && g.psOn){ try{ g.src.disconnect(); }catch(e){} g.src.connect(g.pre); g.psOn=false; } },600); return; }
   if(on===!!g.psOn) return;
   try{ g.src.disconnect(); }catch(e){}
-  if(on && g.ps){ try{ g.ps.port.postMessage('reset'); }catch(e){} g.src.connect(g.ps); } else g.src.connect(g.pre);
+  if(on && g.ps) g.src.connect(g.ps); else g.src.connect(g.pre);
   g.psOn=on;
 }
 function fxLabels(){
   const sp=$('#fspeed'), pt=$('#fpitch'); if(!sp) return;
   sp.querySelector('span').textContent=speedV===1?'Speed':(+speedV.toFixed(2))+'×'; sp.classList.toggle('on',speedV!==1);
   pt.querySelector('span').textContent=pitchV===0?'Pitch':'Pitch '+(pitchV>0?'+':'')+(+pitchV.toFixed(1)); pt.classList.toggle('on',pitchV!==0);
+}
+// iPhone can pause the music when speed or pitch changes (the audio engine gets switched in or interrupted).
+// If it was playing, start it again straight away, unless the person pressed pause in the meantime.
+let userPauseT=0;
+function keepPlaying(){
+  const t0=Date.now();
+  [120,400,900,1800].forEach(ms=>setTimeout(()=>{
+    if(userPauseT>t0 || curId==null) return;
+    if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{});
+    if(audio.paused && !audio.ended) audio.play().catch(()=>{});
+  },ms));
 }
 function stepSheet(title, get, set, step, min, max, fmtV, sub, presets, def){
   openSheet(title, b=>{
@@ -1237,7 +1217,7 @@ function stepSheet(title, get, set, step, min, max, fmtV, sub, presets, def){
     const cb=presets.map(v=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=fmtV(v); x.onclick=()=>put(v); chips.append(x); return [v,x]; });
     const reset=document.createElement('button'); reset.className='btn'; reset.style.textAlign='center'; reset.textContent='Reset to normal'; reset.onclick=()=>put(def); b.append(reset);
     const show=()=>{ const v=get(); val.innerHTML=fmtV(v)+'<small>'+sub(v)+'</small>'; minus.disabled=v<=min+1e-9; plus.disabled=v>=max-1e-9; minus.style.opacity=minus.disabled?.35:1; plus.style.opacity=plus.disabled?.35:1; cb.forEach(([p,x])=>x.classList.toggle('on',Math.abs(p-v)<1e-9)); };
-    const put=v=>{ v=Math.min(max,Math.max(min,Math.round(v/step)*step)); v=+v.toFixed(2); if(v===get()) return; set(v); savePS(); fxLabels(); show(); haptic(); };
+    const put=v=>{ v=Math.min(max,Math.max(min,Math.round(v/step)*step)); v=+v.toFixed(2); if(v===get()) return; const was=!audio.paused; set(v); savePS(); fxLabels(); show(); haptic(); if(was) keepPlaying(); };
     // Tap for one small step; hold to keep going, slowly at first.
     const hold=(btn,dir)=>{ let t=null, n=0; const stop=()=>{ clearTimeout(t); t=null; };
       const go=()=>{ if(btn.disabled) return stop(); put(get()+dir*step); n++; t=setTimeout(go, n<4?260:n<12?140:70); };
@@ -1547,6 +1527,7 @@ function prev(){
   artDir=1; playById(order[pos>0?pos-1:order.length-1]);
 }
 function toggle(){
+  userPauseT=Date.now();
   if(curId==null){ if(order.length) playById(order[0]); return; }
   if(audio.paused) audio.play().catch(()=>{}); else audio.pause();
 }
@@ -1722,7 +1703,7 @@ if('mediaSession' in navigator){
   // so clear them and register Previous/Next track instead. iPhone can forget this when a new song starts, so set it again then.
   const setMS=()=>{
     h('seekbackward',null); h('seekforward',null);
-    h('play',()=>audio.play()); h('pause',()=>audio.pause());
+    h('play',()=>audio.play()); h('pause',()=>{ userPauseT=Date.now(); audio.pause(); });
     h('previoustrack',()=>prev()); h('nexttrack',()=>next(false));
     h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
   };
