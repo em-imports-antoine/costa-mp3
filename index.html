@@ -912,7 +912,11 @@ async function computePeaks(id){
   wv.addEventListener('pointerdown',e=>{ wv.parentElement.classList.add('scrub'); dragRatio=rf(e); try{ wv.setPointerCapture(e.pointerId); }catch(x){} upd(); });
   wv.addEventListener('pointermove',e=>{ if(dragRatio!=null){ dragRatio=rf(e); upd(); } });
   wv.addEventListener('pointerup',()=>{ if(dragRatio==null) return; if(audio.duration) audio.currentTime=dragRatio*audio.duration; dragRatio=null; drawWave(); setTimeout(()=>{ if(dragRatio==null) wv.parentElement.classList.remove('scrub'); },200); });
-  wv.addEventListener('pointercancel',()=>{ dragRatio=null; wv.parentElement.classList.remove('scrub'); drawWave(); });
+  // iPhone can cancel the drag (for example when the page tries to scroll). Still jump to where the finger was.
+  wv.addEventListener('pointercancel',()=>{ if(dragRatio!=null && audio.duration) audio.currentTime=dragRatio*audio.duration; dragRatio=null; wv.parentElement.classList.remove('scrub'); drawWave(); });
+  // Stop the player page from scrolling while dragging on the waveform, so iPhone does not cancel the drag.
+  wv.addEventListener('touchmove',e=>{ if(e.cancelable) e.preventDefault(); },{passive:false});
+  wv.addEventListener('touchstart',e=>{ if(e.cancelable && e.touches.length===1) e.preventDefault(); },{passive:false});
 })();
 function openFull(){ $('#full').classList.add('open'); setTimeout(()=>{ drawWave(); startTick(); },320); drawWave(); }
 function closeFull(){ $('#full').classList.remove('open'); }
@@ -1091,15 +1095,24 @@ document.addEventListener('visibilitychange',()=>{ if(eqGraph && eqGraph.ctx.sta
 audio.addEventListener('play',()=>{ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); });
 function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch(()=>{}); return true; }
 
+// Tell iPhone this is a music player, so sound routed through the audio engine (Pitch, Equalizer) can keep playing in the background.
+try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
 // ---- Speed and pitch (independent) ----
 // Speed: the audio element's own playbackRate, with pitch kept (preservesPitch).
 // Pitch: a phase-vocoder AudioWorklet placed before the equalizer; it is only in the chain when pitch is not 0.
 let speedV=1, pitchV=0;
-try{ const ps=JSON.parse(localStorage.getItem('mm_ps')||'null'); if(ps){ speedV=Math.min(2,Math.max(0.5,Number(ps.speed)||1)); pitchV=Math.min(12,Math.max(-12,Math.round(Number(ps.pitch)||0))); } }catch(e){}
+try{ const ps=JSON.parse(localStorage.getItem('mm_ps')||'null'); if(ps){ speedV=Math.min(2,Math.max(0.5,Number(ps.speed)||1)); pitchV=Math.min(12,Math.max(-12,Math.round((Number(ps.pitch)||0)*10)/10)); } }catch(e){}
 function savePS(){ try{ localStorage.setItem('mm_ps',JSON.stringify({speed:speedV,pitch:pitchV})); }catch(e){} }
-function applySpeed(){
+function applySpeed(glide){
   try{ audio.preservesPitch=true; audio.webkitPreservesPitch=true; audio.mozPreservesPitch=true; }catch(e){}
-  try{ audio.defaultPlaybackRate=speedV; audio.playbackRate=speedV; }catch(e){}
+  clearInterval(applySpeed.t);
+  try{ audio.defaultPlaybackRate=speedV; }catch(e){}
+  // Glide to the new speed over about half a second instead of jumping.
+  const from=audio.playbackRate||1, to=speedV;
+  if(glide && !audio.paused && Math.abs(from-to)>0.001){
+    const t0=performance.now(), D=450;
+    applySpeed.t=setInterval(()=>{ const k=Math.min(1,(performance.now()-t0)/D), e=k*(2-k); try{ audio.playbackRate=from+(to-from)*e; }catch(x){} if(k>=1) clearInterval(applySpeed.t); },40);
+  } else { try{ audio.playbackRate=to; }catch(e){} }
   if('mediaSession' in navigator && navigator.mediaSession.setPositionState && isFinite(audio.duration)){
     try{ navigator.mediaSession.setPositionState({duration:audio.duration,position:Math.min(audio.currentTime,audio.duration),playbackRate:speedV}); }catch(e){}
   }
@@ -1123,9 +1136,12 @@ async function applyPitch(){
   const g=eqGraph, want=pitchV!==0;
   if(want){
     try{ await loadPitchNode(g); }catch(e){ if(!applyPitch.warned){ applyPitch.warned=true; say('Changing pitch is not supported on this device'); } return; }
-    g.ps.parameters.get('ratio').setValueAtTime(Math.pow(2,pitchV/12),g.ctx.currentTime);
   }
-  const on=pitchV!==0;
+  const on=pitchV!==0, r=g.ps&&g.ps.parameters.get('ratio'), t=g.ctx.currentTime;
+  // Slide to the new pitch over a few tenths of a second instead of jumping.
+  if(r){ r.cancelScheduledValues(t); if(on && !g.psOn) r.setValueAtTime(1,t); else r.setValueAtTime(r.value,t); r.setTargetAtTime(Math.pow(2,pitchV/12),t,0.12); }
+  clearTimeout(applyPitch.off);
+  if(!on && g.psOn){ applyPitch.off=setTimeout(()=>{ if(pitchV===0 && g.psOn){ try{ g.src.disconnect(); }catch(e){} g.src.connect(g.pre); g.psOn=false; } },600); return; }
   if(on===!!g.psOn) return;
   try{ g.src.disconnect(); }catch(e){}
   if(on && g.ps) g.src.connect(g.ps); else g.src.connect(g.pre);
@@ -1134,7 +1150,7 @@ async function applyPitch(){
 function fxLabels(){
   const sp=$('#fspeed'), pt=$('#fpitch'); if(!sp) return;
   sp.querySelector('span').textContent=speedV===1?'Speed':(+speedV.toFixed(2))+'×'; sp.classList.toggle('on',speedV!==1);
-  pt.querySelector('span').textContent=pitchV===0?'Pitch':'Pitch '+(pitchV>0?'+':'')+pitchV; pt.classList.toggle('on',pitchV!==0);
+  pt.querySelector('span').textContent=pitchV===0?'Pitch':'Pitch '+(pitchV>0?'+':'')+(+pitchV.toFixed(1)); pt.classList.toggle('on',pitchV!==0);
 }
 function stepSheet(title, get, set, step, min, max, fmtV, sub, presets, def){
   openSheet(title, b=>{
@@ -1148,19 +1164,25 @@ function stepSheet(title, get, set, step, min, max, fmtV, sub, presets, def){
     const cb=presets.map(v=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=fmtV(v); x.onclick=()=>put(v); chips.append(x); return [v,x]; });
     const reset=document.createElement('button'); reset.className='btn'; reset.style.textAlign='center'; reset.textContent='Reset to normal'; reset.onclick=()=>put(def); b.append(reset);
     const show=()=>{ const v=get(); val.innerHTML=fmtV(v)+'<small>'+sub(v)+'</small>'; minus.disabled=v<=min+1e-9; plus.disabled=v>=max-1e-9; minus.style.opacity=minus.disabled?.35:1; plus.style.opacity=plus.disabled?.35:1; cb.forEach(([p,x])=>x.classList.toggle('on',Math.abs(p-v)<1e-9)); };
-    const put=v=>{ v=Math.min(max,Math.max(min,Math.round(v/step)*step)); v=+v.toFixed(2); set(v); savePS(); fxLabels(); show(); haptic(); };
-    minus.onclick=()=>put(get()-step); plus.onclick=()=>put(get()+step);
+    const put=v=>{ v=Math.min(max,Math.max(min,Math.round(v/step)*step)); v=+v.toFixed(2); if(v===get()) return; set(v); savePS(); fxLabels(); show(); haptic(); };
+    // Tap for one small step; hold to keep going, slowly at first.
+    const hold=(btn,dir)=>{ let t=null, n=0; const stop=()=>{ clearTimeout(t); t=null; };
+      const go=()=>{ if(btn.disabled) return stop(); put(get()+dir*step); n++; t=setTimeout(go, n<4?260:n<12?140:70); };
+      btn.addEventListener('pointerdown',e=>{ e.preventDefault(); if(btn.disabled) return; stop(); n=0; put(get()+dir*step); t=setTimeout(go,450); });
+      ['pointerup','pointercancel','pointerleave'].forEach(ev=>btn.addEventListener(ev,stop));
+      btn.addEventListener('click',e=>e.preventDefault()); };
+    hold(minus,-1); hold(plus,1);
     show();
   });
 }
 function speedSheet(){
-  stepSheet('Speed',()=>speedV,v=>{ speedV=v; applySpeed(); },0.05,0.5,2,v=>(+v.toFixed(2))+'×',v=>v===1?'Normal speed':(v<1?'Slower':'Faster')+', same pitch',[0.5,0.75,1,1.25,1.5,2],1);
+  stepSheet('Speed',()=>speedV,v=>{ speedV=v; applySpeed(true); },0.01,0.5,2,v=>(+v.toFixed(2))+'×',v=>v===1?'Normal speed':(v<1?'Slower':'Faster')+', same pitch',[0.5,0.75,1,1.25,1.5,2],1);
 }
 function pitchSheet(){
-  stepSheet('Pitch',()=>pitchV,v=>{ pitchV=Math.round(v); applyPitch(); },1,-12,12,v=>(v>0?'+':'')+v,v=>v===0?'Original key':(Math.abs(v)===1?'semitone':'semitones')+(v>0?' higher':' lower')+', same speed',[-3,-2,-1,0,1,2,3],0);
+  stepSheet('Pitch',()=>pitchV,v=>{ pitchV=Math.round(v*10)/10; applyPitch(); },0.1,-12,12,v=>(v>0?'+':'')+(+v.toFixed(1)),v=>v===0?'Original key':(Math.abs(v)===1?'semitone':'semitones')+(v>0?' higher':' lower')+', same speed',[-3,-2,-1,0,1,2,3],0);
 }
 audio.addEventListener('loadedmetadata',applySpeed);
-audio.addEventListener('play',()=>{ if(audio.playbackRate!==speedV) applySpeed(); });
+audio.addEventListener('play',()=>{ if(Math.abs(audio.playbackRate-speedV)>0.001) applySpeed(); });
 // A saved pitch needs the audio engine, which iPhone only lets us start from a tap.
 document.addEventListener('touchend',function f(){ if(pitchV!==0 && !(eqGraph&&eqGraph.psOn)) applyPitch(); },{passive:true});
 document.addEventListener('click',()=>{ if(pitchV!==0 && !(eqGraph&&eqGraph.psOn)) applyPitch(); });
