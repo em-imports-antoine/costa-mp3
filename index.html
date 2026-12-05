@@ -96,6 +96,8 @@ input[type=range]{flex:1;accent-color:var(--acc);height:28px}
 .row{gap:14px;padding:8px 0;border-radius:0}
 .row.cur{background:none}
 .row .th{width:66px;height:66px;border-radius:8px}
+.plth{cursor:pointer}
+.sub .plth.big{width:52px;height:52px;border-radius:10px;flex:none}
 .row .n{font-size:17px;font-weight:600}
 .row .a{font-size:14px;margin-top:2px}
 .sub{padding:6px 0 14px}
@@ -335,6 +337,7 @@ header .btn{flex:none;white-space:nowrap}
 <input type="file" id="bgfile" accept="image/*" hidden>
 <input type="file" id="themefile" accept="image/*" hidden>
 <input type="file" id="artfile" accept="image/*" hidden>
+<input type="file" id="plfile" accept="image/*" hidden>
 <audio id="a" playsinline preload="auto"></audio>
 <script type="text/plain" id="pitchwl">
 const N=2048,H=N>>1,OS=4,ST=N/OS,LAT=N-ST,EX=2*Math.PI*ST/N,TP=2*Math.PI;
@@ -1456,6 +1459,7 @@ function render(){
     if(!playlists.length){ const e=document.createElement('div'); e.className='empty'; e.innerHTML='No playlists yet.<br>Tap <b>+ New playlist</b>, or tap the <b>+</b> next to any song.'; list.append(e); return; }
     for(const p of playlists){
       const d=document.createElement('div'); d.className='row';
+      d.append(plThumb(p));
       const t=document.createElement('div'); t.className='t';
       const n=document.createElement('div'); n.className='n'; n.textContent=p.name;
       const a=document.createElement('div'); a.className='a'; a.textContent=plSongs(p).length+' songs';
@@ -1471,6 +1475,7 @@ function render(){
   const sub=document.createElement('div'); sub.className='sub';
   const back=document.createElement('button'); back.className='btn'; back.textContent='‹ Back'; back.onclick=()=>{ exitSelect(); view='lists'; openId=null; render(); };
   const tt=document.createElement('div'); tt.className='tt'; tt.textContent=p.name;
+  sub.append(plThumb(p,true));
   const pa=document.createElement('button'); pa.className='pbig'; pa.setAttribute('aria-label','Play all'); pa.innerHTML='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
   pa.onclick=()=>{ if(ids.length){ playById(shuffle? ids[Math.floor(Math.random()*ids.length)] : ids[0], ids); openFull(); } };
   sub.append(back,tt,pa); list.append(sub);
@@ -1480,6 +1485,32 @@ function render(){
   for(const s of vis) list.append(songRow(s,ids,true));
 }
 
+// ---- Playlist pictures: kept inside the playlist itself (small JPEG as text), so backups include them.
+// Without its own picture, a playlist shows the cover of its first song that has one.
+let plPick=null;
+function plThumb(p, big){
+  const im=document.createElement('img'); im.className='th plth'+(big?' big':''); im.alt=''; im.src=p.img||PH;
+  if(!p.img) (async()=>{ for(const s of plSongs(p)){ const u=await artURL(s.id); if(u){ im.src=u; break; } } })();
+  im.onclick=e=>{ e.stopPropagation(); plPicSheet(p); };
+  return im;
+}
+function plPicSheet(p){
+  openSheet('Picture for "'+p.name+'"', b=>{
+    const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=f; b.append(x); };
+    mk('Choose from my photos', ()=>{ closeSheet(); plPick=p; $('#plfile').click(); });
+    if(p.img) mk('Remove picture', async()=>{ delete p.img; await saveList(p); closeSheet(); render(); say('Picture removed'); });
+  });
+}
+$('#plfile').onchange=async e=>{
+  const f=e.target.files[0], p=plPick; e.target.value=''; plPick=null; if(!f||!p) return;
+  try{
+    let bmp; try{ bmp=await createImageBitmap(f); }catch(x){ bmp=await new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=no; i.src=URL.createObjectURL(f); }); }
+    const S=400, k=Math.max(S/bmp.width,S/bmp.height);
+    const c=document.createElement('canvas'); c.width=c.height=S; const w=bmp.width*k, h=bmp.height*k;
+    c.getContext('2d').drawImage(bmp,(S-w)/2,(S-h)/2,w,h);
+    p.img=c.toDataURL('image/jpeg',0.85); await saveList(p); render(); say('Picture saved');
+  }catch(err){ say('Could not use that picture'); }
+};
 function buildOrder(){
   order = (ctx || songs.map(s=>s.id)).slice();
   if(shuffle){
