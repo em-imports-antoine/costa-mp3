@@ -244,6 +244,16 @@ a.btn{display:block;text-decoration:none;text-align:left;width:100%;margin-botto
 .fxrow .eqbtn.on svg{fill:var(--red)}
 .fxrow .eqbtn:active{filter:brightness(1.15)}
 .wavewrap .fctl .ib.big{background:var(--red);color:#fff}
+
+/* Back button on the full player (top left, over the cover) */
+#fclose{position:absolute;z-index:5;top:calc(env(safe-area-inset-top) + 8px);left:12px;width:42px;height:42px;padding:0;justify-content:center;align-items:center;background:rgba(0,0,0,.55);color:#fff;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-radius:50%}
+#fclose svg{width:28px;height:28px}
+/* Wide screens (computer): keep the player phone-shaped in the middle */
+@media (min-width:700px){
+  #full .fin{max-width:520px;margin:0 auto}
+  #fartwrap{margin-top:12px;border-radius:22px;max-height:min(520px,52vh)}
+  #fclose{left:calc(50% - 300px);top:16px}
+}
 .stepper{display:flex;align-items:center;gap:10px;margin:4px 0 12px}
 .stepper .btn{width:64px;height:56px;margin:0;font-size:28px;text-align:center;padding:0;flex:none}
 .stepper .sv{flex:1;text-align:center;font-size:26px;font-weight:800}
@@ -298,6 +308,7 @@ header .btn{flex:none;white-space:nowrap}
 </nav>
 <div id="full">
   <div id="fbg"></div>
+  <button class="ib" id="fclose" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M12 15.6L5.4 9 7 7.4l5 5 5-5L18.6 9z"/></svg></button>
   <div class="fin">
     <div id="lyrbox" hidden><div class="lh"><span>Lyrics</span><button class="btn" id="lyrx">Close</button></div><div id="lyrtxt"></div></div>
     <div id="fartwrap"><img id="fart" alt="" hidden><div id="fph"><svg viewBox="0 0 24 24"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg><div>Hold to add a picture</div></div></div>
@@ -988,6 +999,8 @@ async function computePeaks(id){
 })();
 function openFull(){ $('#full').classList.add('open'); setTimeout(()=>{ drawWave(); startTick(); },320); drawWave(); }
 function closeFull(){ $('#full').classList.remove('open'); }
+$('#fclose').onclick=closeFull;
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#full').classList.contains('open') && $('#sheet').hidden) closeFull(); });
 async function loadLists(){ if(!db) return memLists.slice(); return req(db.transaction('lists').objectStore('lists').getAll()); }
 async function saveList(p){
   if(!db){ if(!p.id){ p.id=++memListId; memLists.push(p); } return p; }
