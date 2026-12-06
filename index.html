@@ -1166,16 +1166,21 @@ function initEQ(){
     const lim=ctx.createDynamicsCompressor(); lim.threshold.value=0; lim.knee.value=8; lim.ratio.value=1; lim.attack.value=0.003; lim.release.value=0.25;
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
-    eqGraph={ctx,src,pre,filters,bass,treb,lim,an}; limitOn=true;
+    eqGraph={ctx,src,pre,filters,bass,treb,lim,an}; limitOn=true; applyEQ();
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
 }
 function applyEQ(){
   eqDirty=true; if(!eqGraph) return; const g=eqGraph, t=g.ctx.currentTime;
   g.filters.forEach((f,i)=>f.gain.setTargetAtTime(eqOn?eqBands[i]:0,t,0.02));
-  g.pre.gain.setTargetAtTime(eqOn?Math.pow(10,eqPre/20):1,t,0.02);
+  // "Limit" used to be a compressor (-4 dB, 12:1, with the browser's automatic make-up gain). On loud songs it kept
+  // turning the whole mix down on every beat and back up, which is the bass "coming and going".
+  // Now Limit only lowers the volume by as much as the equalizer and tone boost, so nothing can clip and nothing pumps.
+  const eqDb=eqOn?eqPre+Math.max(0,...eqBands):0, toneDb=toneOn?Math.max(0,bassV*12,trebV*12):0;
+  const room=limitOn?Math.max(0,eqDb+toneDb):0;
+  g.pre.gain.setTargetAtTime(Math.pow(10,((eqOn?eqPre:0)-room)/20),t,0.02);
   g.bass.gain.setTargetAtTime(toneOn?bassV*12:0,t,0.02); g.treb.gain.setTargetAtTime(toneOn?trebV*12:0,t,0.02);
-  g.lim.threshold.setTargetAtTime(limitOn?-4:0,t,0.02); g.lim.ratio.setTargetAtTime(limitOn?12:1,t,0.02);
+  g.lim.threshold.value=0; g.lim.ratio.value=1;
 }
 document.addEventListener('visibilitychange',()=>{ if(eqGraph && eqGraph.ctx.state!=='running' && !audio.paused) eqGraph.ctx.resume().catch(()=>{}); });
 audio.addEventListener('play',()=>{ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); });
