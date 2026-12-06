@@ -1350,6 +1350,33 @@ function applyEQ(){
 document.addEventListener('visibilitychange',()=>{ if(eqGraph && eqGraph.ctx.state!=='running' && !audio.paused) eqGraph.ctx.resume().catch(()=>{}); });
 onAudio('play',()=>{ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); });
 function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch(()=>{}); return true; }
+// Another app (a video in Facebook, a call...) can take the sound away. While Pitch, the Equalizer or Crossfade is on,
+// the song then keeps counting but stays silent, because iPhone leaves the audio engine switched off.
+// kickAudio() switches the engine back on; the watchdog below notices the silence and calls it.
+let kickT=0;
+function kickAudio(hard){
+  const g=eqGraph; if(!g || audio.paused) return;
+  const n=Date.now(); if(n-kickT<1500) return; kickT=n;
+  const c=g.ctx, go=()=>{ c.resume().catch(()=>{}); if(bgOut && g.msd) $('#outel').play().catch(()=>{}); };
+  if(hard && c.state==='running'){ try{ c.suspend().then(go,go); }catch(e){ go(); } } else go();
+}
+(function(){
+  let lastCT=-1, lastAT=-1, same=0;
+  setInterval(()=>{
+    const g=eqGraph; if(!g || audio.paused || document.hidden){ same=0; lastAT=-1; return; }
+    const at=audio.currentTime, moving=lastAT>=0 && at!==lastAT; lastAT=at;
+    if(!moving){ same=0; return; }
+    if(g.ctx.state!=='running'){ kickAudio(false); return; }
+    // The song is moving, so the engine's clock must be moving too.
+    const ct=g.ctx.currentTime, stuck = ct===lastCT; lastCT=ct;
+    same = stuck ? same+1 : 0;
+    if(same>=2){ same=0; kickAudio(true); }
+  },1000);
+  const back=()=>{ if(!document.hidden) setTimeout(()=>kickAudio(false),200); };
+  document.addEventListener('visibilitychange',back); window.addEventListener('pageshow',back); window.addEventListener('focus',back);
+  // A tap is always allowed to switch sound back on, so use any tap as a chance to do it.
+  document.addEventListener('touchend',()=>{ const g=eqGraph; if(g && !audio.paused && g.ctx.state!=='running') kickAudio(false); },{passive:true});
+})();
 const gainOf = el => eqGraph ? (el===elA ? eqGraph.gA : eqGraph.gB) : null;
 function setGain(el,v){ const g=gainOf(el); if(!g) return; const t=eqGraph.ctx.currentTime; try{ g.gain.cancelScheduledValues(t); }catch(e){} g.gain.setValueAtTime(v,t); }
 // Background play (trial): send the finished sound through a normal audio element instead of straight to the speaker.
