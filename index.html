@@ -1257,7 +1257,8 @@ const ICO={
   minus:'<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-5 7h10v2H7z"/>',
   bin:'<path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7zm3 2v8h2v-8zm4 0v8h2v-8z"/>',
   x:'<path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/>',
-  grip:'<path d="M4 8h16v2H4zm0 6h16v2H4z"/>'
+  grip:'<path d="M4 8h16v2H4zm0 6h16v2H4z"/>',
+  pen:'<path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z"/>'
 };
 const svg = k => '<svg viewBox="0 0 24 24">'+ICO[k]+'</svg>';
 function addQueue(id, first){
@@ -1282,6 +1283,7 @@ function songMenu(s, inList){
     mk('next','Play next', ()=>{ closeSheet(); addQueue(s.id,true); });
     mk('queue','Add to queue', ()=>{ closeSheet(); addQueue(s.id,false); });
     mk('list','Add to playlist', ()=>addToSheet(s));
+    mk('pen','Rename', ()=>renameSheet(s));
     mk('share','Share', ()=>{
       if(!blob){ say('One moment, then tap Share again'); return; }
       const f=new File([blob], s.name, {type: blob.type||'audio/mpeg'});
@@ -1311,6 +1313,36 @@ function songMenu(s, inList){
       if(del.dataset.s!=='1'){ del.dataset.s='1'; del.lastChild.textContent='Tap again to delete for good'; return; }
       closeSheet(); await deleteSongs([s.id]); render(); say('Deleted');
     },'dng');
+  });
+}
+// Rename a song: change its title (and artist) as shown everywhere in the app. The music file itself is not changed.
+async function saveSongMeta(s){
+  if(!db){ const i=memMeta.findIndex(x=>x.id===s.id); if(i>=0) memMeta[i]=s; return; }
+  await ensureDB();
+  await req(db.transaction('meta','readwrite').objectStore('meta').put(s));
+}
+function renameSheet(s){
+  openSheet('Rename song', b=>{
+    const lab=t=>{ const l=document.createElement('div'); l.textContent=t; l.style.cssText='font-size:13px;color:var(--mut);margin:2px 2px 6px'; return l; };
+    const ti=document.createElement('input'); ti.type='text'; ti.value=s.title||''; ti.placeholder='Song name'; ti.maxLength=150; ti.autocomplete='off'; ti.setAttribute('enterkeyhint','done');
+    const ar=document.createElement('input'); ar.type='text'; ar.value=s.artist||''; ar.placeholder='Artist (optional)'; ar.maxLength=150; ar.autocomplete='off'; ar.setAttribute('enterkeyhint','done');
+    const g=document.createElement('button'); g.className='btn acc'; g.style.textAlign='center'; g.textContent='Save';
+    g.onclick=async()=>{
+      const t=ti.value.trim(), a=ar.value.trim();
+      if(!t){ say('Type a song name first'); ti.focus(); return; }
+      if(t===s.title && a===(s.artist||'')){ closeSheet(); return; }
+      const old={title:s.title, artist:s.artist};
+      s.title=t; s.artist=a;
+      try{ await saveSongMeta(s); }
+      catch(e){ s.title=old.title; s.artist=old.artist; say('Could not save the new name, please try again'); return; }
+      closeSheet();
+      if(s.id===curId){ showSong(s); setNowPlaying(); }
+      render(); say('Renamed');
+    };
+    const go=e=>{ if(e.key==='Enter'){ e.preventDefault(); g.click(); } };
+    ti.onkeydown=go; ar.onkeydown=go;
+    b.append(lab('Song name'),ti,lab('Artist'),ar,g);
+    setTimeout(()=>{ ti.focus(); try{ ti.select(); }catch(e){} },60);
   });
 }
 // ---- Queue: what plays next ----
