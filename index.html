@@ -306,6 +306,10 @@ header .btn{flex:none;white-space:nowrap}
 .hcard b{font-size:13.5px;margin-top:6px}
 .hcard i{font-style:normal;color:var(--mut);font-size:12px;margin-top:1px}
 .row{position:relative}
+.row .grip{width:34px;height:44px;margin-left:-6px;display:flex;align-items:center;justify-content:center;flex:none;color:var(--mut);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.row .grip svg{width:22px;height:22px;fill:currentColor}
+.row.lift{z-index:5;background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.45);border-radius:10px}
+.row.lift .grip{color:var(--acc);cursor:grabbing}
 .row .qhint{position:absolute;right:100%;top:0;bottom:0;width:130px;display:flex;align-items:center;justify-content:flex-end;padding-right:14px;font-size:13px;font-weight:800;color:var(--acc);white-space:nowrap;pointer-events:none}
 .row.qgo .qhint{color:#fff}
 .mhead{display:flex;align-items:center;gap:12px;margin:-2px 0 14px}
@@ -1152,7 +1156,7 @@ function updateSel(){
 function enterSelect(){ selMode=true; editMode=false; $('#edit').textContent='Edit'; sel.clear(); $('#selbar').hidden=false; updateSel(); render(); }
 function sortSheet(){
   const inList=view==='list', cur=inList?listSort:sortMode;
-  const opts=[['title','Title (A-Z)'],['artist','Artist (A-Z)'],['recent','Recently added']]; if(inList) opts.unshift(['manual','Playlist order']);
+  const opts=[['title','Title (A-Z)'],['artist','Artist (A-Z)'],['recent','Recently added']]; if(inList) opts.unshift(['manual','Manual (drag songs to move)']);
   openSheet('Sort by', b=>{ for(const [k,l] of opts){
     const x=document.createElement('button'); x.className='btn'; x.textContent=(cur===k?'\u2713  ':'')+l;
     x.onclick=()=>{ if(inList) listSort=k; else { sortMode=k; resortSongs(); buildOrder(); } saveState(); closeSheet(); render(); };
@@ -1708,7 +1712,7 @@ function songRow(s, playCtx, inList){
     d.onclick=()=>{ if(skipTap){ skipTap=false; return; } ctxPl=inList?openId:null; if(inList) notePl(openId); playById(s.id, playCtx); openFull(); };
     const hint=document.createElement('div'); hint.className='qhint'; hint.textContent='Add to queue'; d.append(hint);
     let x0=null, y0=0, dx=0, mode=null, lp=0;
-    d.addEventListener('touchstart',e=>{ skipTap=false; if(e.touches.length!==1 || e.target.closest('.dots')){ x0=null; return; } x0=e.touches[0].clientX; y0=e.touches[0].clientY; dx=0; mode=null;
+    d.addEventListener('touchstart',e=>{ skipTap=false; if(e.touches.length!==1 || e.target.closest('.dots,.grip')){ x0=null; return; } x0=e.touches[0].clientX; y0=e.touches[0].clientY; dx=0; mode=null;
       clearTimeout(lp); lp=setTimeout(()=>{ if(x0===null||mode) return; mode='lp'; skipTap=true; haptic(); songMenu(s,inList); },550); },{passive:true});
     d.addEventListener('touchmove',e=>{ if(x0===null||mode==='lp') return; dx=e.touches[0].clientX-x0; const dy=e.touches[0].clientY-y0;
       if(mode===null && Math.max(Math.abs(dx),Math.abs(dy))>10){ clearTimeout(lp); mode=(dx>0 && Math.abs(dx)>Math.abs(dy)*2.5)?'h':'v'; }
@@ -1719,8 +1723,51 @@ function songRow(s, playCtx, inList){
     const p=document.createElement('button'); p.className='dots'; p.setAttribute('aria-label','More options');
     p.innerHTML='<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
     p.onclick=e=>{ e.stopPropagation(); songMenu(s,inList); }; d.append(p);
+    if(inList && listSort==='manual'){
+      const g=document.createElement('div'); g.className='grip'; g.setAttribute('aria-label','Drag to move'); g.innerHTML=svg('grip');
+      g.onclick=e=>e.stopPropagation(); gripDrag(g,d); d.append(g);
+    }
   }
+  d.dataset.id=s.id;
   return d;
+}
+// Manual order: hold the handle on the right of a song and drag it up or down. The new order is saved in the playlist.
+// Only the handle starts a drag, so the list still scrolls normally everywhere else.
+function gripDrag(g,d){
+  g.addEventListener('pointerdown',e=>{
+    if(e.button>0) return; e.preventDefault(); e.stopPropagation();
+    const L=$('#list'), pid=openId, before=[...L.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id);
+    const grab=e.clientY-d.getBoundingClientRect().top; let y=e.clientY, raf=0, done=false;
+    try{ g.setPointerCapture(e.pointerId); }catch(x){}
+    d.classList.add('lift'); haptic();
+    const place=()=>{
+      d.style.transform=''; let r=d.getBoundingClientRect(); const top=y-grab;
+      for(;;){ const p=d.previousElementSibling; if(p && p.dataset.id && top < p.getBoundingClientRect().top+p.offsetHeight/2){ L.insertBefore(d,p); continue; }
+        const n=d.nextElementSibling; if(n && n.dataset.id && top+r.height > n.getBoundingClientRect().top+n.offsetHeight/2){ L.insertBefore(n,d); continue; } break; }
+      r=d.getBoundingClientRect(); d.style.transform='translateY('+(top-r.top)+'px)';
+    };
+    // Near the top or bottom edge, scroll the list so songs can travel further than one screen.
+    const tick=()=>{ if(done) return; const lr=L.getBoundingClientRect(), z=70; let v=0;
+      if(y<lr.top+z) v=-Math.ceil((lr.top+z-y)/5); else if(y>lr.bottom-z) v=Math.ceil((y-lr.bottom+z)/5);
+      if(v){ const s0=L.scrollTop; L.scrollTop+=v; if(L.scrollTop!==s0) place(); } raf=requestAnimationFrame(tick); };
+    raf=requestAnimationFrame(tick);
+    const move=ev=>{ y=ev.clientY; place(); };
+    const up=async()=>{
+      if(done) return; done=true; cancelAnimationFrame(raf);
+      g.removeEventListener('pointermove',move); g.removeEventListener('pointerup',up); g.removeEventListener('pointercancel',up);
+      d.style.transform=''; d.classList.remove('lift');
+      const after=[...L.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id);
+      const p=plById(pid); if(!p || after.join()===before.join()) return;
+      // Put the moved songs back into the same slots of the playlist, in their new order.
+      const slots=[]; p.songIds.forEach((id,i)=>{ if(after.includes(String(id))) slots.push(i); });
+      const byStr=new Map(p.songIds.map(id=>[String(id),id])), ids=p.songIds.slice();
+      slots.forEach((k,j)=>{ ids[k]=byStr.get(after[j]); }); p.songIds=ids;
+      await saveList(p);
+      if(ctx && ctxPl===pid){ ctx=plSongs(p).map(s=>s.id); if(!shuffle) buildOrder(); }
+      if(view==='list' && openId===pid){ const st=L.scrollTop; render(); L.scrollTop=st; }
+    };
+    g.addEventListener('pointermove',move); g.addEventListener('pointerup',up); g.addEventListener('pointercancel',up);
+  });
 }
 function render(){
   if(selMode && view==='lists') exitSelect();
@@ -2081,7 +2128,7 @@ $('#seldel').onclick=async()=>{
   L.addEventListener('touchstart',e=>{ if(e.touches.length!==1){ sx=null; return; } sx=e.touches[0].clientX; sy=e.touches[0].clientY; },{passive:true});
   L.addEventListener('touchend',e=>{
     if(sx===null) return; const t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy; sx=null;
-    if(view==='list' && !selMode && Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.6 && !(dx>0 && !editMode && e.target.closest && e.target.closest('.row'))){
+    if(view==='list' && !selMode && Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.6 && !(dx>0 && !editMode && e.target.closest && e.target.closest('.row')) && !(e.target.closest && e.target.closest('.grip'))){
       exitSelect(); view='lists'; openId=null; editMode=false; $('#edit').textContent='Edit'; render();
     }
   });
