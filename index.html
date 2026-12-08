@@ -499,6 +499,7 @@ function playInHome(s){ const pl=plById(hist.f[s.id]); if(pl && pl.songIds.inclu
 function notePl(id){ if(id==null) return; hist.pl=[id,...hist.pl.filter(x=>x!==id)].slice(0,12); saveHist(); }
 let xfadeS = 0, xf = null, xfBusy = false, xfSkip = null, playSeq = 0;
 try{ xfadeS=Math.min(12,Math.max(0,Math.round(Number(localStorage.getItem('mm_xf'))||0))); }catch(e){}
+const nearBlobs = new Map(); let peaksLater=null, primeBusy=false; // songs kept ready for a quick skip
 let bgOut = false; try{ bgOut=localStorage.getItem('mm_bgout')==='1'; }catch(e){}
 
 function say(t){ const m=$('#msg'); m.textContent=t; m.style.display='block'; clearTimeout(say.t); say.t=setTimeout(()=>m.style.display='none',3500); }
@@ -1948,7 +1949,9 @@ async function playById(id, newCtx, resumeAt, opt){
   if(!resume && !playById.unlocked){ playById.unlocked=true; loading=true; audio.src=SILENT; audio.play().catch(()=>{}); }
   if(!resume){ unlockB(); if(xfadeS>0 || bgOut) ensureGraph(); }
   if('mediaSession' in navigator){ try{ navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist||'Unknown artist',album:'Costa MP3 Player'}); }catch(e){} }
-  const blob = await getBlob(id);
+  // A song kept ready in memory starts in the same moment as the press (no waiting on storage),
+  // which iPhone needs to allow it from the lock screen, headphones or the car.
+  const blob = nearBlobs.get(id) || await getBlob(id);
   if(seq!==playSeq) return;
   if(!blob){ say('File missing, please add it again'); return; }
   if(curURL) URL.revokeObjectURL(curURL);
@@ -1959,12 +1962,33 @@ async function playById(id, newCtx, resumeAt, opt){
   if(!(opt && opt.q) || pos<0) pos = order.indexOf(id);
   setGain(audio,1);
   loading=false; audio.src = curURL;
-  showSong(s); await refreshArt(); render(); computePeaks(id); if(lyricsOn) loadLyrics(id);
+  // Start the sound first and update the screen after: while the phone is locked, iPhone stops the app
+  // soon after the music goes quiet, so any wait here (pictures, waveform) can stop the next song from starting.
+  let started=null;
+  if(!resume){ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); started=audio.play(); if(started) started.catch(()=>{}); }
+  showSong(s); await refreshArt(); render(); if(document.hidden) peaksLater=id; else computePeaks(id); if(lyricsOn) loadLyrics(id);
   if(resume){ if(resumeAt>0) audio.addEventListener('loadedmetadata',()=>{ try{ audio.currentTime=Math.min(resumeAt,Math.max(0,audio.duration-1)); }catch(e){} },{once:true}); saveState(); return; }
-  notePlay(id); saveState();
+  notePlay(id); saveState(); primeNear();
   if(seq!==playSeq) return;
-  try{ await audio.play(); }catch(e){ if(seq===playSeq) say('Tap play to start'); }
+  try{ await started; }catch(e){
+    if(seq!==playSeq) return;
+    try{ await audio.play(); }catch(e2){ if(seq===playSeq) say('Tap play to start'); }
+  }
 }
+// Keep the next and previous songs ready in memory, so a skip from the lock screen can start them straight away.
+async function primeNear(){
+  if(primeBusy || curId==null) return; primeBusy=true;
+  try{
+    const want=[]; const n=peekNext(false); if(n) want.push(n.id);
+    if(order.length){ const k=pos>0?pos-1:order.length-1; if(order[k]!=null) want.push(order[k]); }
+    if(queue.length>1) want.push(queue[1]);
+    for(const k of [...nearBlobs.keys()]) if(!want.includes(k)) nearBlobs.delete(k);
+    for(const id of want){ if(id===curId || nearBlobs.has(id)) continue; const b=await getBlob(id); if(b) nearBlobs.set(id,b); }
+  }catch(e){}
+  primeBusy=false;
+}
+// The waveform takes a lot of work, so it waits until the app is on screen again.
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && peaksLater!=null){ const id=peaksLater; peaksLater=null; if(id===curId) computePeaks(id); } });
 // ---- Crossfade: the next song starts on the second player and fades in while this one fades out ----
 function peekNext(auto){
   while(queue.length && !songs.some(x=>x.id===queue[0])) queue.shift();
@@ -2035,7 +2059,7 @@ async function restoreState(){
   resortSongs(); buildOrder();
   if(st.curId!=null && have.has(st.curId)) await playById(st.curId, undefined, Number(st.time)||0);
 }
-let stT=0; onAudio('timeupdate',()=>{ const n=Date.now(); if(n-stT>5000){ stT=n; saveState(); } });
+let stT=0; onAudio('timeupdate',()=>{ const n=Date.now(); if(n-stT>5000){ stT=n; saveState(); primeNear(); } });
 onAudio('pause',saveState);
 window.addEventListener('pagehide',saveState);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveState(); });
