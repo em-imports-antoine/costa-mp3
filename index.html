@@ -1958,7 +1958,12 @@ async function playById(id, newCtx, resumeAt, opt){
   curURL = URL.createObjectURL(blob);
   curBlob = blob;
   curId = id;
-  if(newCtx!==undefined){ ctx = newCtx; buildOrder(); }
+  if(newCtx!==undefined){ ctx = newCtx; buildOrder();
+    // Tapping a song in a list (or Play all) starts that list fresh: songs left in the queue from before
+    // (often another playlist, or swiped in by accident) would otherwise come first when Next is pressed,
+    // e.g. from the car, where the "Playing from your queue" message can't be seen.
+    if(!resume && !(opt && opt.q) && queue.length){ const n=queue.length; queue=[]; say('Queue cleared ('+n+' song'+(n>1?'s':'')+')'); }
+  }
   if(!(opt && opt.q) || pos<0) pos = order.indexOf(id);
   setGain(audio,1);
   loading=false; audio.src = curURL;
