@@ -1388,8 +1388,16 @@ function queueSheet(){
 const EQF=[31,62,125,250,500,1000,2000,4000,8000,16000];
 const EQL=['31','62','125','250','500','1K','2K','4K','8K','16K'];
 const EQP={'Flat':[0,0,0,0,0,0,0,0,0,0],'Bass':[6,5,4,2,0,0,0,0,0,0],'Treble':[0,0,0,0,0,1,2,4,5,6],'Vocal':[-2,-2,-1,1,3,3,2,1,0,-1],'Rock':[5,4,2,-1,-2,-1,2,4,5,5],'Pop':[-1,1,3,4,3,0,-1,-1,1,2],'Jazz':[3,2,1,2,-2,-2,0,1,2,3],'Dance':[6,5,3,0,0,-2,-3,-3,0,0],'Classical':[4,3,3,2,-1,-1,0,2,3,4]};
-try{ const sv=JSON.parse(localStorage.getItem('mm_eq')||'null'); if(sv&&Array.isArray(sv.bands)&&sv.bands.length===10){ eqBands=sv.bands.map(Number); eqPre=Number(sv.pre)||0; eqPreset=sv.preset||'Custom'; bassV=Number(sv.bass)||0; trebV=Number(sv.treb)||0; } }catch(e){}
-function saveEQ(){ try{ localStorage.setItem('mm_eq',JSON.stringify({bands:eqBands,pre:eqPre,preset:eqPreset,bass:bassV,treb:trebV})); }catch(e){} }
+try{ const sv=JSON.parse(localStorage.getItem('mm_eq')||'null'); if(sv&&Array.isArray(sv.bands)&&sv.bands.length===10){ eqBands=sv.bands.map(Number); eqPre=Number(sv.pre)||0; eqPreset=sv.preset||'Custom'; bassV=Number(sv.bass)||0; trebV=Number(sv.treb)||0;
+  // The on/off switches are saved too. Older saves had none: then a shaped EQ or a turned knob counts as on.
+  eqOn = 'on' in sv ? !!sv.on : (eqPre!==0 || eqBands.some(v=>v!==0)); toneOn = 'tone' in sv ? !!sv.tone : (bassV!==0 || trebV!==0); } }catch(e){}
+function saveEQ(){ try{ localStorage.setItem('mm_eq',JSON.stringify({bands:eqBands,pre:eqPre,preset:eqPreset,bass:bassV,treb:trebV,on:eqOn,tone:toneOn})); }catch(e){} }
+// True when the saved equalizer or bass/treble actually changes the sound, so the audio engine must be on to hear it.
+// A flat equalizer leaves the engine off, which keeps normal background play on iPhone.
+function fxWanted(){ return (eqOn && (eqPre!==0 || eqBands.some(v=>v!==0))) || (toneOn && (bassV!==0 || trebV!==0)); }
+// iPhone only lets the audio engine start during a tap; started any other way (car, lock screen) it can stay silent.
+function inTap(){ const u=navigator.userActivation; return !u || u.isActive; }
+function fxOnPlay(){ if(fxWanted() && !eqGraph && inTap()) ensureGraph(); }
 function initEQ(){
   if(eqGraph) return true;
   try{
@@ -1403,7 +1411,7 @@ function initEQ(){
     const lim=ctx.createDynamicsCompressor(); lim.threshold.value=0; lim.knee.value=8; lim.ratio.value=1; lim.attack.value=0.003; lim.release.value=0.25;
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
-    eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut();
+    eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ();
     ctx.onstatechange=()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused) setTimeout(()=>ctx.resume().catch(()=>{}),150); };
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
@@ -1589,7 +1597,7 @@ onAudio('loadedmetadata',applySpeed);
 onAudio('play',()=>{ if(Math.abs(audio.playbackRate-speedV)>0.001) applySpeed(); });
 // A saved pitch needs the audio engine, which iPhone only lets us start from a tap.
 document.addEventListener('touchend',function f(){ if(pitchV!==0 && !(eqGraph&&eqGraph.psOn)) applyPitch(); },{passive:true});
-document.addEventListener('click',()=>{ if(pitchV!==0 && !(eqGraph&&eqGraph.psOn)) applyPitch(); if((xfadeS>0||bgOut) && !eqGraph) ensureGraph(); });
+document.addEventListener('click',()=>{ if(pitchV!==0 && !(eqGraph&&eqGraph.psOn)) applyPitch(); if((xfadeS>0||bgOut) && !eqGraph) ensureGraph(); if(!audio.paused) fxOnPlay(); });
 function xfSheet(){
   stepSheet('Crossfade',()=>xfadeS,v=>{ xfadeS=Math.round(v); try{ localStorage.setItem('mm_xf',String(xfadeS)); }catch(e){} if(xfadeS>0){ ensureGraph(); unlockB(); } else stopXf(); },1,0,12,v=>v?v+' s':'Off',v=>v?'The next song fades in while this one fades out':'Songs play one after the other',[0,3,5,8,12],0);
 }
@@ -1644,7 +1652,7 @@ function makeKnob(host,label,color,get,set){
   let down=false;
   const mv=e=>{ const r=svg.getBoundingClientRect(); let ang=Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2))*180/Math.PI; if(ang<0) ang+=360;
     const rel=(ang-135+360)%360; const v=rel<=270?rel/270:(rel<315?1:0); set(Math.round(v*100)/100); draw(); };
-  svg.addEventListener('pointerdown',e=>{ if(!toneOn){ if(!ensureGraph()) return; toneOn=true; } down=true; try{ svg.setPointerCapture(e.pointerId); }catch(x){} e.preventDefault(); mv(e); });
+  svg.addEventListener('pointerdown',e=>{ if(!toneOn || !eqGraph){ if(!ensureGraph()) return; toneOn=true; } down=true; try{ svg.setPointerCapture(e.pointerId); }catch(x){} e.preventDefault(); mv(e); });
   svg.addEventListener('pointermove',e=>{ if(down) mv(e); });
   const up=()=>{ if(down){ down=false; saveEQ(); } };
   svg.addEventListener('pointerup',up); svg.addEventListener('pointercancel',up);
@@ -1704,14 +1712,14 @@ function renderEQ(list){
   const tog=(which)=>{
     if(!ensureGraph()) return;
     if(which==='eq') eqOn=!eqOn; else if(which==='tone') toneOn=!toneOn; else limitOn=!limitOn;
-    applyEQ(); refresh();
+    applyEQ(); refresh(); saveEQ();
   };
   wrap.querySelector('#pEqu').onclick=()=>tog('eq');
   wrap.querySelector('#pTone').onclick=()=>tog('tone');
   wrap.querySelector('#pLim').onclick=()=>tog('lim');
   wrap.querySelector('#presetBtn').onclick=()=>openSheet('Presets',b=>{
     for(const name of Object.keys(EQP)){ const x=document.createElement('button'); x.className='btn'; x.textContent=(eqPreset===name?'✓  ':'')+name;
-      x.onclick=()=>{ eqBands=EQP[name].slice(); eqPreset=name; if(!eqOn && ensureGraph()) eqOn=true; saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); }
+      x.onclick=()=>{ eqBands=EQP[name].slice(); eqPreset=name; if((!eqOn || !eqGraph) && ensureGraph()) eqOn=true; saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); }
   });
   wrap.querySelector('#eqmore').onclick=()=>openSheet('Equalizer',b=>{
     const mk=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=()=>{ f(); saveEQ(); applyEQ(); refresh(); closeSheet(); }; b.append(x); };
@@ -1719,7 +1727,7 @@ function renderEQ(list){
     mk('Reset bass and treble',()=>{ bassV=0; trebV=0; });
   });
   // Moving a slider switches the equalizer on, so changes are heard straight away
-  wrap.addEventListener('pointerup',e=>{ if(e.target.closest('.trk') && !eqOn && ensureGraph()){ eqOn=true; applyEQ(); refresh(); } });
+  wrap.addEventListener('pointerup',e=>{ if(e.target.closest('.trk') && (!eqOn || !eqGraph) && ensureGraph()){ eqOn=true; applyEQ(); refresh(); saveEQ(); } });
   refresh();
   if(!eqRaf) eqRaf=requestAnimationFrame(eqLoop);
 }
@@ -1947,7 +1955,7 @@ async function playById(id, newCtx, resumeAt, opt){
   const resume = resumeAt!==undefined, seq=++playSeq;
   stopXf(); xfSkip=null;
   if(!resume && !playById.unlocked){ playById.unlocked=true; loading=true; audio.src=SILENT; audio.play().catch(()=>{}); }
-  if(!resume){ unlockB(); if(xfadeS>0 || bgOut) ensureGraph(); }
+  if(!resume){ unlockB(); if(xfadeS>0 || bgOut) ensureGraph(); else fxOnPlay(); }
   if('mediaSession' in navigator){ try{ navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist||'Unknown artist',album:'Costa MP3 Player'}); }catch(e){} }
   // A song kept ready in memory starts in the same moment as the press (no waiting on storage),
   // which iPhone needs to allow it from the lock screen, headphones or the car.
@@ -2082,7 +2090,7 @@ function toggle(){
   userPauseT=Date.now();
   if(curId==null){ if(order.length) playById(order[0]); return; }
   unlockB();
-  if(audio.paused) audio.play().catch(()=>{}); else audio.pause();
+  if(audio.paused){ fxOnPlay(); audio.play().catch(()=>{}); } else audio.pause();
 }
 
 onAudio('play',()=>setPlayIcon(true));
