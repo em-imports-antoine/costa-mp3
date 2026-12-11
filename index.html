@@ -1134,7 +1134,13 @@ async function computePeaks(id){
   wv.addEventListener('touchstart',e=>{ if(e.cancelable && e.touches.length===1) e.preventDefault(); },{passive:false});
 })();
 function openFull(){ $('#full').classList.add('open'); setTimeout(()=>{ drawWave(); startTick(); },320); drawWave(); }
-function closeFull(){ $('#full').classList.remove('open'); }
+function closeFull(){ $('#full').classList.remove('open'); showCurRow(); }
+// When the full player closes, bring the song now playing into the middle of the list, if it is in the list on screen.
+function showCurRow(){
+  const L=$('#list'), r=L.querySelector('.row.cur'); if(!r) return;
+  const lr=L.getBoundingClientRect(), rr=r.getBoundingClientRect();
+  L.scrollTop += (rr.top-lr.top) - (L.clientHeight-rr.height)/2;
+}
 $('#fclose').onclick=closeFull;
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#full').classList.contains('open') && $('#sheet').hidden) closeFull(); });
 async function loadLists(){ if(!db) return memLists.slice(); return req(db.transaction('lists').objectStore('lists').getAll()); }
