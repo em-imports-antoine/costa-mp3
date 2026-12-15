@@ -2102,6 +2102,28 @@ function toggle(){
 onAudio('play',()=>setPlayIcon(true));
 onAudio('pause',()=>setPlayIcon(false));
 onAudio('ended',()=>{ if(!loading) next(true); });
+// Start the next song a moment before this one finishes. If a song is left to reach its very end, iPhone reports
+// "paused" for an instant, and some car stereos then keep the Bluetooth sound off until pause and play are pressed.
+// Moving on just before the end (like pressing Next) never reports a pause, so the car keeps playing.
+let nearEndT=0;
+function clearNearEnd(){ clearTimeout(nearEndT); nearEndT=0; }
+function armNearEnd(){
+  clearNearEnd();
+  if(loading || audio.paused || xf || xfBusy || curId==null) return;
+  const d=audio.duration; if(!isFinite(d) || d<3) return;
+  const rem=(d-audio.currentTime)/(audio.playbackRate||1);
+  if(rem>1.5 || rem<0) return;
+  const id=curId, seq=playSeq;
+  nearEndT=setTimeout(()=>{
+    nearEndT=0;
+    if(id!==curId || seq!==playSeq || audio.paused || audio.ended || loading || xf || xfBusy) return;
+    if(repeat===2){ audio.currentTime=0; return; }
+    if(!peekNext(true)) return; // last song of the list: let it finish normally
+    next(true);
+  }, Math.max(0,(rem-0.3)*1000));
+}
+onAudio('timeupdate',armNearEnd);
+onAudio('seeking',clearNearEnd); onAudio('pause',clearNearEnd); onAudio('emptied',clearNearEnd);
 onAudio('error',()=>{ if(curId!=null) say('Could not play this file'); });
 onAudio('timeupdate',()=>{
   lyrSync();
