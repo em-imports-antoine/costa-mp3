@@ -2492,7 +2492,7 @@ function kFrame(force){
     }
     // Countdown dots before a line that follows a long gap (or the first line).
     const nx=L[i+1]; let cd='';
-    if(nx){ const left=nx.t-t, cur=L[i], gap=!cur || !cur.text || (t-cur.t)>(cur.chars*0.11+2.5); if(gap && left>0 && left<=3.2) cd='●'.repeat(Math.ceil(left)); }
+    if(nx){ const left=nx.t-t, cur=L[i], gap=!cur || !cur.text || (t-cur.t)>(cur.chars*0.11+2.5); if(gap && left>0 && left<=3.2) cd='●'.repeat(Math.min(3,Math.ceil(left))); }
     const k=$('#kcd'); if(k.textContent!==cd) k.textContent=cd;
   }
   if(!force) kRaf=(!document.hidden) ? requestAnimationFrame(()=>kFrame(false)) : 0;
