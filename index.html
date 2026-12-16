@@ -2226,7 +2226,11 @@ $('#seldel').onclick=async()=>{
   L.addEventListener('touchstart',e=>{ if(e.touches.length!==1){ sx=null; return; } sx=e.touches[0].clientX; sy=e.touches[0].clientY; },{passive:true});
   L.addEventListener('touchend',e=>{
     if(sx===null) return; const t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy; sx=null;
-    if(view==='list' && !selMode && Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.6 && !(dx>0 && !editMode && e.target.closest && e.target.closest('.row')) && !(e.target.closest && e.target.closest('.grip'))){
+    const onGrip=e.target.closest && e.target.closest('.grip');
+    // Diagonal swipe down and to the right (about 45 degrees, anywhere between 25 and 65) inside a playlist goes back to the playlists.
+    const diag=dx>70 && dy>70 && dy<dx*2.1 && dx<dy*2.1;
+    if(view==='list' && !selMode && !onGrip && (diag || (Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.6 && !(dx>0 && !editMode && e.target.closest && e.target.closest('.row'))))){
+      if(diag) haptic();
       exitSelect(); view='lists'; openId=null; editMode=false; $('#edit').textContent='Edit'; render();
     }
   });
