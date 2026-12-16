@@ -289,7 +289,7 @@ header .btn{flex:none;white-space:nowrap}
 .fxrow .eqbtn{flex-direction:row;gap:8px;min-height:52px;padding:8px 6px;font-size:15px;font-weight:700;border-radius:14px}
 .fxrow .eqbtn svg{width:22px;height:22px}
 .fxrow .eqbtn span{overflow:visible;text-overflow:clip}
-#fspeed,#fpitch{grid-column:span 3;order:1;font-size:16px}
+#fspeed,#fpitch{grid-column:span 2;order:1;font-size:15px}
 #feq,#fshare,#fconnect{grid-column:span 2;order:2;font-size:14px;gap:6px}
 #feq svg,#fshare svg,#fconnect svg{width:19px;height:19px}
 @media (max-width:360px){#feq,#fshare,#fconnect{font-size:12.5px;gap:4px}}
@@ -341,6 +341,46 @@ header .btn{flex:none;white-space:nowrap}
 .qrow .qh{touch-action:none;cursor:grab}
 .qnone{color:var(--mut);font-size:13.5px;line-height:1.5;padding:4px 0 6px}
 .frow .ib{padding:10px 14px}
+/* Karaoke: full-screen sing-along lyrics, Lower vocals, Mic through the speaker, Record yourself. */
+#kara{position:fixed;inset:0;z-index:11;display:flex;flex-direction:column;background:#0b1118;color:#fff;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);transition:background .6s}
+#kara[hidden]{display:none}
+.kh{display:flex;align-items:center;gap:10px;padding:10px 14px 4px}
+.kh .kt{flex:1;min-width:0;text-align:center}
+.kh .kt b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kh .kt span{display:block;font-size:13px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kx{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.14);color:#fff;display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+.kx svg{width:22px;height:22px;fill:currentColor}
+#kcd{height:22px;text-align:center;font-size:20px;letter-spacing:10px;color:#ffd24a;transition:opacity .2s}
+#klines{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 22px;text-align:center;-webkit-mask-image:linear-gradient(transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(transparent,#000 18%,#000 82%,transparent)}
+#klines::before,#klines::after{content:"";display:block;height:30vh}
+.kln{font-size:27px;font-weight:800;line-height:1.3;padding:9px 0;opacity:.32;transition:opacity .25s,transform .25s;transform:scale(.92)}
+.kln.past{opacity:.22}
+.kln.on{opacity:1;transform:scale(1)}
+.kln .w{transition:color .12s}
+.kln.on .w{color:rgba(255,255,255,.55)}
+.kln.on .w.d{color:#ffd24a}
+.kln.nx{opacity:.6}
+.kp{white-space:pre-wrap;font-size:22px;font-weight:700;line-height:1.6;text-align:center;padding:0}
+.kmsg{opacity:.8;font-size:17px;line-height:1.5}
+#kbar{height:4px;margin:4px 18px 0;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden}
+#kfill{height:100%;width:0;background:#ffd24a}
+.kctl{display:flex;justify-content:center;align-items:center;gap:26px;padding:8px 0 4px}
+.kctl button{border:none;background:none;color:#fff;padding:6px;display:flex}
+.kctl svg{width:34px;height:34px;fill:currentColor}
+.kctl #kplay{width:62px;height:62px;border-radius:50%;background:#fff;color:#111;justify-content:center;align-items:center}
+.kbtns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:6px 14px 10px}
+.kb{border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);color:#fff;border-radius:14px;min-height:54px;font-size:14px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px 2px}
+.kb svg{width:21px;height:21px;fill:currentColor}
+.kb.on{background:#ffd24a;color:#1b1400;border-color:#ffd24a}
+.kb.rec{background:#ff1e35;border-color:#ff1e35;color:#fff;animation:kpulse 1.2s infinite}
+@keyframes kpulse{50%{box-shadow:0 0 0 6px rgba(255,30,53,.25)}}
+#kmicrow{display:flex;align-items:center;gap:10px;padding:0 16px 8px;font-size:13px}
+#kmicrow[hidden]{display:none}
+#kmicrow input{flex:1}
+#kmicrow .kb{min-height:34px;flex-direction:row;padding:4px 12px;flex:none}
+#klast{margin:0 14px 8px;min-height:40px;flex-direction:row}
+#klast[hidden]{display:none}
+#fkara{grid-column:span 2;order:1}
 </style>
 </head>
 <body>
@@ -401,12 +441,35 @@ header .btn{flex:none;white-space:nowrap}
       <button class="btn eqbtn" id="feq"><svg viewBox="0 0 24 24"><path d="M5 3h2v8H5zm0 12h2v6H5zM3 11h6v2H3zM11 3h2v4h-2zm0 8h2v10h-2zM9 7h6v2H9zM17 3h2v10h-2zm0 14h2v4h-2zM15 13h6v2h-6z"/></svg><span>Equalizer</span></button>
       <button class="btn eqbtn" id="fspeed"><svg viewBox="0 0 24 24"><path d="M12 4a9 9 0 0 0-9 9c0 2.4.9 4.6 2.5 6.2l1.4-1.4A7 7 0 1 1 19 13c0 1.9-.8 3.7-2 5l1.4 1.4A9 9 0 0 0 12 4zm4.2 4.4l-5.3 4.1a1.5 1.5 0 1 0 2.1 2.1z"/></svg><span>Speed</span></button>
       <button class="btn eqbtn" id="fpitch"><svg viewBox="0 0 24 24"><path d="M3 17h2V7H3zm4 3h2V4H7zm4-5h2V9h-2zm4 3h2V6h-2zm4-4h2v-2h-2z"/></svg><span>Pitch</span></button>
+      <button class="btn eqbtn" id="fkara"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg><span>Karaoke</span></button>
       <button class="btn eqbtn" id="fshare"><svg viewBox="0 0 24 24"><path d="M12 2l4.5 4.5-1.4 1.4L13 5.8V15h-2V5.8L8.9 7.9 7.5 6.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/></svg><span>Share</span></button>
       <button class="btn eqbtn" id="fconnect"><svg viewBox="0 0 24 24"><path d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-3.5l-1.7-2H20V6H4v9h3.2l-1.7 2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm9 9l6 8H6z"/></svg><span>Connect</span></button>
     </div>
   </div>
 </div>
 <label id="hapt" style="position:fixed;left:-80px;top:-80px;width:40px;height:30px;opacity:0;pointer-events:none"><input type="checkbox" switch></label>
+<div id="kara" hidden>
+  <div class="kh">
+    <button class="kx" id="kclose" aria-label="Close karaoke"><svg viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+    <div class="kt"><b id="ktitle">Karaoke</b><span id="kartist"></span></div>
+    <button class="kx" id="kset" aria-label="Karaoke settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
+  </div>
+  <div id="kcd"></div>
+  <div id="klines"></div>
+  <div id="kbar"><div id="kfill"></div></div>
+  <div class="kctl">
+    <button id="kprev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12L18 6v12z"/></svg></button>
+    <button id="kplay" aria-label="Play"><svg viewBox="0 0 24 24" id="kpi"><path d="M8 5v14l11-7z"/></svg></button>
+    <button id="knext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg></button>
+  </div>
+  <div id="kmicrow" hidden><span>Voice</span><input type="range" id="kvol" min="0" max="2" step="0.05"><button class="kb" id="kecho">Echo</button></div>
+  <button class="kb" id="klast" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><span>Your last recording</span></button>
+  <div class="kbtns">
+    <button class="kb" id="kvox"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM3.3 2l18.7 18.7-1.4 1.4-4.2-4.2A7 7 0 0 1 13 19.9V22h-2v-2.1A7 7 0 0 1 5 13h2a5 5 0 0 0 7.9 4.1L1.9 3.4z"/></svg><span>Lower vocals</span></button>
+    <button class="kb" id="kmic"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg><span>Mic</span></button>
+    <button class="kb" id="krec"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg><span>Record</span></button>
+  </div>
+</div>
 <div id="eqov" hidden>
   <div class="eqovh"><b>Equalizer</b><button class="btn" id="eqclose">Close</button></div>
   <div id="eqovbody"></div>
@@ -2353,6 +2416,257 @@ function checkLost(){
   else checkLost();
   try{ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js'); }catch(e){}
 })();
+// ---- Karaoke ----
+// Full-screen sing-along lyrics (timed lines, words light up), plus three extras:
+// Lower vocals: cancels what is mixed in the middle (usually the singer), keeps the bass. Mono while on.
+// Mic: the phone's microphone mixed into the music, so your voice comes out of the same speaker.
+//   On iPhone, using the microphone can switch a Bluetooth speaker or car to call-quality sound and adds a delay.
+// Record: records the music and your voice together; you can play it back, share it or add it to your songs.
+let kOn=false, kL={id:null,lines:null,plain:false}, kIdx=-2, kWords=-1, kRaf=0, kHold=0, kMic=null, kMicOn=false, kRec=null, kLast=null, kWake=null, kVoxOn=false;
+let kSet={vol:1,echo:true,lag:0.2};
+try{ const s=JSON.parse(localStorage.getItem('mm_kara')||'null'); if(s){ kSet.vol=Math.min(2,Math.max(0,+s.vol||0)); kSet.echo=s.echo!==false; if(isFinite(+s.lag)) kSet.lag=Math.min(0.6,Math.max(0,+s.lag)); if(s.vol===undefined) kSet.vol=1; } }catch(e){}
+function kSave(){ try{ localStorage.setItem('mm_kara',JSON.stringify(kSet)); }catch(e){} }
+function kMsg(t){ const b=$('#klines'); b.innerHTML=''; const d=document.createElement('div'); d.className='kmsg'; d.textContent=t; b.append(d); }
+async function kLoad(id){
+  const sg=songs.find(x=>x.id===id); if(!sg) return;
+  kL={id,lines:null,plain:false}; kIdx=-2; kWords=-1; $('#kcd').textContent='';
+  $('#ktitle').textContent=sg.title; $('#kartist').textContent=sg.artist||'';
+  artURL(id).then(u=>coverRGB(u)).then(c=>{ if(kOn && curId===id) $('#kara').style.background=c?'linear-gradient('+shade(c,.75)+',#07090d 75%)':'#0b1118'; });
+  kMsg('Searching for lyrics...');
+  let v=await getLyricsCache(id);
+  if(!v){
+    try{ v=await fetchLyrics(sg); }catch(e){ if(kOn && curId===id) kMsg('Could not reach the lyrics service. Check your internet connection.'); return; }
+    if(v) putLyricsCache(id,v);
+  }
+  if(!kOn || curId!==id) return;
+  if(!v){ kMsg('No lyrics found for this song. You can still use Lower vocals, Mic and Record.'); return; }
+  const box=$('#klines'); box.innerHTML='';
+  const lines=v.synced?parseLRC(v.synced):[];
+  if(lines.length){
+    for(let i=0;i<lines.length;i++){
+      const l=lines[i], d=document.createElement('div'); d.className='kln';
+      const txt=l.text||'♪'; l.words=[]; let pos=0; const tot=txt.replace(/\s+/g,'').length||1;
+      for(const part of txt.split(/(\s+)/)){
+        if(!part) continue;
+        if(/^\s+$/.test(part)){ d.append(part); continue; }
+        const s=document.createElement('span'); s.className='w'; s.textContent=part; d.append(s); l.words.push({el:s,at:pos/tot}); pos+=part.length;
+      }
+      l.chars=tot; l.el=d; d.onclick=()=>{ audio.currentTime=Math.max(0,l.t-0.4); kHold=0; };
+      box.append(d);
+    }
+    kL.lines=lines;
+  }else{
+    const p=document.createElement('div'); p.className='kp'; p.textContent=v.plain||''; box.append(p); kL.plain=true;
+  }
+  box.scrollTop=0; kFrame(true);
+}
+function kFrame(force){
+  if(!kOn) return;
+  const d=audio.duration||0, now=audio.currentTime||0;
+  $('#kfill').style.width=(d?now/d*100:0)+'%';
+  if(kRec){ const s=Math.floor((Date.now()-kRec.t0)/1000); $('#krec span').textContent='Stop '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); if(kRec.id!==curId) recStop(); }
+  const box=$('#klines');
+  if(kL.plain && kL.id===curId && d && Date.now()>kHold){ const max=box.scrollHeight-box.clientHeight; if(max>0) box.scrollTop=max*Math.min(1,now/d); }
+  const L=kL.lines;
+  if(L && kL.id===curId){
+    const t=now+0.15; let i=-1;
+    for(let k=0;k<L.length;k++){ if(L[k].t<=t) i=k; else break; }
+    if(i!==kIdx || force){
+      for(let k=0;k<L.length;k++){ const c=L[k].el.classList; c.toggle('on',k===i); c.toggle('past',k<i); c.toggle('nx',k===i+1); if(k!==i) for(const w of L[k].words) w.el.classList.remove('d'); }
+      kIdx=i; kWords=-1;
+      const tgt=L[Math.max(0,i)].el;
+      if(Date.now()>kHold) box.scrollTo({top:tgt.offsetTop-box.clientHeight/2+tgt.clientHeight/2,behavior:force?'auto':'smooth'});
+    }
+    // Light up the words of the current line, spread over the time the line takes.
+    if(i>=0){
+      const l=L[i], nt=L[i+1]?L[i+1].t:l.t+6, dur=Math.max(0.6,Math.min((nt-l.t)*0.92,l.chars*0.11+0.7)), p=(t-l.t)/dur;
+      let n=0; for(const w of l.words) if(w.at<=p) n++;
+      if(n!==kWords){ kWords=n; l.words.forEach((w,k)=>w.el.classList.toggle('d',k<n)); }
+    }
+    // Countdown dots before a line that follows a long gap (or the first line).
+    const nx=L[i+1]; let cd='';
+    if(nx){ const left=nx.t-t, cur=L[i], gap=!cur || !cur.text || (t-cur.t)>(cur.chars*0.11+2.5); if(gap && left>0 && left<=3.2) cd='●'.repeat(Math.ceil(left)); }
+    const k=$('#kcd'); if(k.textContent!==cd) k.textContent=cd;
+  }
+  if(!force) kRaf=(!document.hidden) ? requestAnimationFrame(()=>kFrame(false)) : 0;
+}
+function kLoop(){ if(!kRaf) kRaf=requestAnimationFrame(()=>kFrame(false)); }
+function kIcon(){ const pl=!audio.paused; $('#kpi').innerHTML=pl?'<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>'; }
+async function kWakeLock(on){
+  try{ if(on){ if(!kWake && navigator.wakeLock) kWake=await navigator.wakeLock.request('screen'); } else if(kWake){ kWake.release(); kWake=null; } }catch(e){ kWake=null; }
+}
+function openKara(){
+  if(curId==null){ say('Play a song first'); return; }
+  kOn=true; $('#kara').hidden=false; kLabels(); kIcon(); kLoad(curId); kLoop(); kWakeLock(true);
+}
+function closeKara(){
+  if(kRec) recStop();
+  if(kMicOn) setMic(false);
+  if(kVoxOn) setVox(false);
+  kOn=false; $('#kara').hidden=true; cancelAnimationFrame(kRaf); kRaf=0; kWakeLock(false);
+}
+function kLabels(){
+  $('#kvox').classList.toggle('on',kVoxOn);
+  $('#kmic').classList.toggle('on',kMicOn); $('#kmicrow').hidden=!kMicOn && !kRec;
+  $('#kvol').value=kSet.vol; $('#kecho').classList.toggle('on',kSet.echo);
+  const r=$('#krec'); r.classList.toggle('rec',!!kRec); if(!kRec) r.querySelector('span').textContent='Record';
+  r.querySelector('svg').innerHTML=kRec?'<rect x="6" y="6" width="12" height="12" rx="2"/>':'<circle cx="12" cy="12" r="7"/>';
+  $('#klast').hidden=!kLast || !!kRec;
+}
+// Lower vocals: placed between the volume step and the equalizer. Built the first time it is used.
+function setVox(on){
+  if(on && !ensureGraph()) return;
+  const g=eqGraph; if(!g){ kVoxOn=false; kLabels(); return; }
+  const c=g.ctx;
+  if(!g.vx){
+    const sp=c.createChannelSplitter(2), inv=c.createGain(), side=c.createGain(), shp=c.createBiquadFilter();
+    inv.gain.value=-1; side.channelCount=1; side.channelCountMode='explicit'; side.channelInterpretation='discrete';
+    sp.connect(side,0); sp.connect(inv,1); inv.connect(side);
+    shp.type='highpass'; shp.frequency.value=140; side.connect(shp);
+    const mono=c.createGain(), lp=c.createBiquadFilter(); mono.channelCount=1; mono.channelCountMode='explicit'; mono.channelInterpretation='speakers';
+    lp.type='lowpass'; lp.frequency.value=140; mono.connect(lp);
+    const wet=c.createGain(), dry=c.createGain(); wet.gain.value=0; dry.gain.value=1;
+    shp.connect(wet); lp.connect(wet);
+    try{ g.pre.disconnect(); }catch(e){}
+    g.pre.connect(dry); dry.connect(g.filters[0]); g.pre.connect(sp); g.pre.connect(mono); wet.connect(g.filters[0]);
+    g.vx={wet,dry};
+  }
+  const t=c.currentTime;
+  g.vx.wet.gain.setTargetAtTime(on?1.15:0,t,0.05); g.vx.dry.gain.setTargetAtTime(on?0:1,t,0.05);
+  kVoxOn=on; kLabels(); keepPlaying();
+  if(on) say('Vocals lowered. Works best on songs where the singer is in the middle.');
+}
+function audioMode(rec){ try{ if(navigator.audioSession) navigator.audioSession.type=rec?'play-and-record':'playback'; }catch(e){} }
+async function micStart(){
+  if(kMic) return true;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ say('This phone does not let the app use the microphone'); return false; }
+  if(!ensureGraph()) return false;
+  audioMode(true);
+  let st;
+  try{ st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}); }
+  catch(e){
+    audioMode(false);
+    say(e && e.name==='NotAllowedError' ? 'The microphone is blocked. Allow it in Settings > Apps > Safari > Microphone, then try again.' : 'Could not start the microphone');
+    return false;
+  }
+  const g=eqGraph, c=g.ctx; c.resume().catch(()=>{});
+  const src=c.createMediaStreamSource(st), hp=c.createBiquadFilter(), comp=c.createDynamicsCompressor(), vol=c.createGain(), voice=c.createGain(), mon=c.createGain();
+  hp.type='highpass'; hp.frequency.value=90;
+  comp.threshold.value=-24; comp.ratio.value=4; comp.attack.value=0.005; comp.release.value=0.2;
+  vol.gain.value=kSet.vol; mon.gain.value=0;
+  // A small room echo makes a voice sound more like a karaoke bar.
+  const conv=c.createConvolver(), echo=c.createGain(), len=Math.floor(c.sampleRate*1.3), ir=c.createBuffer(2,len,c.sampleRate);
+  for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
+  conv.buffer=ir; echo.gain.value=kSet.echo?0.35:0;
+  src.connect(hp); hp.connect(comp); comp.connect(vol); vol.connect(voice); vol.connect(conv); conv.connect(echo); echo.connect(voice);
+  voice.connect(mon); mon.connect(g.lim);
+  kMic={st,src,vol,echo,voice,mon};
+  try{ st.getAudioTracks()[0].onended=()=>{ kMicOn=false; micStop(); kLabels(); }; }catch(e){}
+  keepPlaying();
+  return true;
+}
+function micStop(){
+  if(!kMic || kMicOn || kRec) return;
+  try{ kMic.st.getTracks().forEach(t=>t.stop()); }catch(e){}
+  try{ kMic.src.disconnect(); kMic.mon.disconnect(); kMic.voice.disconnect(); }catch(e){}
+  kMic=null; audioMode(false); keepPlaying();
+}
+async function setMic(on){
+  if(on){
+    if(!(await micStart())) return;
+    kMicOn=true; kMic.mon.gain.setTargetAtTime(1,eqGraph.ctx.currentTime,0.05);
+    say('Mic is on. Keep the phone away from the speaker to avoid a squeal.');
+  }else{
+    kMicOn=false; if(kMic){ kMic.mon.gain.setTargetAtTime(0,eqGraph.ctx.currentTime,0.03); setTimeout(micStop,150); }
+  }
+  kLabels();
+}
+async function recStart(){
+  if(!window.MediaRecorder){ say('Recording is not supported on this phone'); return; }
+  if(!(await micStart())) return;
+  const g=eqGraph, c=g.ctx, dst=c.createMediaStreamDestination(), md=c.createDelay(1);
+  // You sing to what you hear, and Bluetooth plays it a little late, so the music is held back by the same amount in the recording.
+  md.delayTime.value=kSet.lag; g.treb.connect(md); md.connect(dst); kMic.voice.connect(dst);
+  const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>{ try{ return MediaRecorder.isTypeSupported(t); }catch(e){ return false; } })||'';
+  let mr; try{ mr=new MediaRecorder(dst.stream, mime?{mimeType:mime}:undefined); }catch(e){ say('Could not start recording'); try{ md.disconnect(); }catch(x){} micStop(); return; }
+  const sg=songs.find(x=>x.id===curId)||{title:'Song'}, chunks=[];
+  kRec={mr,md,dst,t0:Date.now(),id:curId,title:sg.title};
+  mr.ondataavailable=e=>{ if(e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop=()=>{
+    const r=kRec; kRec=null;
+    try{ g.treb.disconnect(md); }catch(e){} try{ md.disconnect(); }catch(e){} try{ kMic && kMic.voice.disconnect(dst); }catch(e){}
+    micStop();
+    const type=mr.mimeType||mime||'audio/mp4', ext=/mp4|aac|m4a/.test(type)?'m4a':'webm';
+    const blob=new Blob(chunks,{type});
+    if(!blob.size){ say('Nothing was recorded'); kLabels(); return; }
+    const d=new Date(), stamp=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+'h'+String(d.getMinutes()).padStart(2,'0');
+    const name=('Karaoke - '+(r?r.title:'Song')+' - '+stamp).replace(/[\\/:*?"<>|]/g,'')+'.'+ext;
+    if(kLast && kLast.url) URL.revokeObjectURL(kLast.url);
+    kLast={blob,name,url:URL.createObjectURL(blob)}; kLabels(); recSheet();
+  };
+  mr.start(1000);
+  kLabels();
+  if(audio.paused){ fxOnPlay(); audio.play().catch(()=>{}); }
+  say('Recording. Tap Stop when you are done.');
+}
+function recStop(){ if(kRec && kRec.mr.state!=='inactive') try{ kRec.mr.stop(); }catch(e){} }
+function recSheet(){
+  if(!kLast) return; const r=kLast;
+  openSheet('Your recording', b=>{
+    $('#shClose').textContent='Close';
+    const p=document.createElement('div'); p.style.cssText='font-size:14px;opacity:.8;margin-bottom:10px;word-break:break-word'; p.textContent=r.name;
+    const a=document.createElement('audio'); a.controls=true; a.src=r.url; a.setAttribute('playsinline',''); a.style.cssText='width:100%;margin-bottom:12px';
+    a.onplay=()=>{ if(!audio.paused) audio.pause(); };
+    const mk=(t,fn)=>{ const x=document.createElement('button'); x.className='btn'; x.textContent=t; x.onclick=fn; return x; };
+    const file=()=>new File([r.blob],r.name,{type:r.blob.type});
+    const share=mk('Share or save',async()=>{
+      try{ const f=file(); if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:r.name}); return; } }catch(e){ if(e && e.name==='AbortError') return; }
+      const l=document.createElement('a'); l.href=r.url; l.download=r.name; document.body.append(l); l.click(); l.remove();
+    });
+    const add=mk('Add to my songs',async()=>{ add.disabled=true; await importFiles([file()]); add.textContent='Added to your songs'; });
+    const del=mk('Delete this recording',()=>{ a.pause(); URL.revokeObjectURL(r.url); if(kLast===r) kLast=null; kLabels(); closeSheet(); say('Recording deleted'); });
+    del.style.color='var(--danger)';
+    const tip=document.createElement('div'); tip.style.cssText='font-size:13px;opacity:.7;line-height:1.45;margin:4px 0 10px';
+    tip.textContent='If your voice sounds early or late against the music, change Voice timing in the karaoke settings (gear button) before your next recording.';
+    b.append(p,a,share,add,del,tip);
+  });
+}
+function karaSettings(){
+  openSheet('Karaoke settings', b=>{
+    $('#shClose').textContent='Done';
+    const row=(label,min,max,step,get,set,fmtV)=>{
+      const w=document.createElement('div'); w.style.cssText='margin:6px 0 16px';
+      const h=document.createElement('div'); h.style.cssText='display:flex;justify-content:space-between;font-size:15px;margin-bottom:6px';
+      const l=document.createElement('b'); l.textContent=label; const v=document.createElement('span'); h.append(l,v);
+      const i=document.createElement('input'); i.type='range'; i.min=min; i.max=max; i.step=step; i.value=get(); i.style.width='100%';
+      const show=()=>v.textContent=fmtV(+i.value); i.oninput=()=>{ set(+i.value); show(); }; show(); w.append(h,i); return w;
+    };
+    b.append(
+      row('Voice volume',0,2,0.05,()=>kSet.vol,x=>{ kSet.vol=x; kSave(); if(kMic) kMic.vol.gain.setTargetAtTime(x,eqGraph.ctx.currentTime,0.03); $('#kvol').value=x; },x=>Math.round(x*100)+'%'),
+      row('Voice timing in recordings',0,0.6,0.01,()=>kSet.lag,x=>{ kSet.lag=x; kSave(); if(kRec) kRec.md.delayTime.value=x; },x=>Math.round(x*1000)+' ms')
+    );
+    const n=document.createElement('div'); n.style.cssText='font-size:13px;opacity:.75;line-height:1.5';
+    n.textContent='Voice timing holds the music back in your recordings so it lines up with your voice. Bluetooth speakers and car stereos play a little late (about 200 ms). With the phone speaker or wired headphones, try about 50 ms. On iPhone, turning on Mic or Record can make Bluetooth sound like a phone call and adds a short delay to your voice. That is how iPhone works with the microphone, and the app cannot change it.';
+    b.append(n);
+  });
+}
+$('#fkara').onclick=openKara;
+$('#kclose').onclick=closeKara;
+$('#kset').onclick=karaSettings;
+$('#kplay').onclick=()=>{ toggle(); };
+$('#kprev').onclick=()=>prev();
+$('#knext').onclick=()=>next(false);
+$('#kvox').onclick=()=>setVox(!kVoxOn);
+$('#kmic').onclick=()=>setMic(!kMicOn);
+$('#krec').onclick=()=>{ if(kRec) recStop(); else recStart(); };
+$('#klast').onclick=recSheet;
+$('#kvol').oninput=e=>{ kSet.vol=+e.target.value; kSave(); if(kMic) kMic.vol.gain.setTargetAtTime(kSet.vol,eqGraph.ctx.currentTime,0.03); };
+$('#kecho').onclick=()=>{ kSet.echo=!kSet.echo; kSave(); if(kMic) kMic.echo.gain.setTargetAtTime(kSet.echo?0.35:0,eqGraph.ctx.currentTime,0.05); kLabels(); };
+['touchstart','wheel'].forEach(ev=>$('#klines').addEventListener(ev,()=>{ kHold=Date.now()+3500; },{passive:true}));
+onAudio('play',()=>{ if(kOn){ kIcon(); kLoop(); } });
+onAudio('pause',()=>{ if(kOn) kIcon(); });
+onAudio('loadedmetadata',()=>{ if(kOn && kL.id!==curId) kLoad(curId); });
+document.addEventListener('visibilitychange',()=>{ if(kOn && !document.hidden){ kLoop(); kWake=null; kWakeLock(true); } });
 </script>
 </body>
 </html>
