@@ -2575,7 +2575,8 @@ async function micStart(){
   for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
   conv.buffer=ir; echo.gain.value=kSet.echo?0.35:0;
   src.connect(hp); hp.connect(comp); comp.connect(vol); vol.connect(voice); vol.connect(conv); conv.connect(echo); echo.connect(voice);
-  voice.connect(mon); mon.connect(g.lim);
+  // Straight to the speaker output, never through Background play's extra audio element, which adds a delay.
+  voice.connect(mon); mon.connect(c.destination);
   const an=c.createAnalyser(); an.fftSize=512; vol.connect(an);
   kMic={st,src,vol,echo,voice,mon,an,buf:new Float32Array(512)};
   try{ st.getAudioTracks()[0].onended=()=>{ kMicOn=false; micStop(); kLabels(); }; }catch(e){}
