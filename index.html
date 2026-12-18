@@ -487,45 +487,37 @@ header .btn{flex:none;white-space:nowrap}
 <audio id="a2" playsinline preload="auto"></audio>
 <audio id="outel" playsinline></audio>
 <script type="text/plain" id="pitchwl">
-// Pitch by resampling, with a rare, waveform-matched splice to stay in time.
-// The sound itself is only sped up or slowed down (like a record), so bass and every note stay clean and steady.
-// To keep the timing, the read point jumps back (or forward) by a stretch of audio picked so the waveform lines up,
-// with a 24 ms crossfade. For small changes this happens only every few seconds.
+// Pitch by resampling short overlapping slices of the song (70 ms each, a new one every 35 ms) and blending them
+// smoothly. Each new slice starts where it lines up best with the one fading out, so there is no audible jump.
 const N=1<<16,M=N-1;
 class Shifter{
-  constructor(sr){this.L=new Float32Array(N);this.R=new Float32Array(N);this.xf=Math.round(sr*.024);this.jmin=Math.round(sr*.012);this.jmax=Math.round(sr*.040);this.dmin=this.xf+16;this.sl=Math.round(sr*.08);this.blk=Math.round(sr*.005);this.win=Math.round(sr*.025);this.reset();}
-  reset(){this.L.fill(0);this.R.fill(0);this.w=0;this.rp=-(this.dmin+this.jmax+this.sl);this.k=-1;this.rp2=0;this.cc=0;}
+  constructor(sr){this.L=new Float32Array(N);this.R=new Float32Array(N);this.H=Math.round(sr*.035);this.S=Math.round(sr*.010);this.C=Math.round(sr*.020);
+    this.win=new Float32Array(2*this.H);for(let k=0;k<2*this.H;k++){const s=Math.sin(Math.PI*k/(2*this.H));this.win[k]=s*s;}this.reset();}
+  reset(){this.L.fill(0);this.R.fill(0);this.w=0;this.t=0;this.a=0;this.b=0;this.P=1;}
   m(i){i&=M;return this.L[i]+this.R[i];}
-  best(base,dir,jhi){
-    const C=this.xf,jlo=this.jmin;jhi=Math.min(this.jmax,jhi);if(jhi<=jlo)return jlo;
-    let bj=jlo,bs=-1e30;
-    for(let j=jlo;j<=jhi;j+=4){let ab=0,bb=1e-9;const o=base+dir*j;for(let k=0;k<C;k+=4){const a=this.m(base+k),b=this.m(o+k);ab+=a*b;bb+=b*b;}const s=ab/Math.sqrt(bb);if(s>bs){bs=s;bj=j;}}
-    const c=bj;bs=-1e30;
-    for(let j=Math.max(jlo,c-4);j<=Math.min(jhi,c+4);j++){let ab=0,bb=1e-9;const o=base+dir*j;for(let k=0;k<C;k+=2){const a=this.m(base+k),b=this.m(o+k);ab+=a*b;bb+=b*b;}const s=ab/Math.sqrt(bb);if(s>bs){bs=s;bj=j;}}
-    return bj;}
-  calmT(){ if(--this.cc>0) return false; this.cc=256; return this.calm(); }
-  calm(){ // no drum hit near the splice, so a beat is never played twice or cut off
-    const W=this.win,H=this.blk,r=Math.floor(this.rp),from=r-this.jmax-this.xf-W,to=r+this.jmax+this.xf;
-    const en=s=>{let e=1e-6;for(let k=0;k<W;k+=3){const v=this.m(s+k);e+=v*v;}return e;};
-    for(let s=from;s<to;s+=H)if(en(s+W)>2*en(s))return false;
-    return true;}
+  lag(P){return Math.max(0,2*this.H*(P-1))+this.S+this.C+64;}
+  pick(c,t0){ // start near t0 that best continues the slice now at c
+    const C=this.C,S=this.S;let bj=0,bs=-1e30;const ci=Math.floor(c),b0=Math.floor(t0);
+    for(let j=-S;j<=S;j+=3){let ab=0,bb=1e-9;const o=b0+j;for(let k=0;k<C;k+=3){const x=this.m(ci+k),y=this.m(o+k);ab+=x*y;bb+=y*y;}const s=ab/Math.sqrt(bb);if(s>bs){bs=s;bj=j;}}
+    const cj=bj;bs=-1e30;
+    for(let j=Math.max(-S,cj-3);j<=Math.min(S,cj+3);j++){let ab=0,bb=1e-9;const o=b0+j;for(let k=0;k<C;k+=2){const x=this.m(ci+k),y=this.m(o+k);ab+=x*y;bb+=y*y;}const s=ab/Math.sqrt(bb);if(s>bs){bs=s;bj=j;}}
+    return b0+bj+(c-ci);}
   at(z,p){const i=Math.floor(p),f=p-i,a=z[(i-1)&M],b=z[i&M],c=z[(i+1)&M],d=z[(i+2)&M];return b+.5*f*(c-a+f*(2*a-5*b+4*c-d+f*(3*(b-c)+d-a)));}
   run(xl,xr,yl,yr,P){
-    const{L,R,xf}=this;
+    const{L,R,H,win}=this;
     for(let n=0;n<xl.length;n++){
       L[this.w&M]=xl[n];R[this.w&M]=xr[n];this.w++;
-      let d=this.w-this.rp;
-      if(d<3||d>N-4096){this.rp=this.w-this.dmin-this.jmax-this.sl;this.k=-1;d=this.w-this.rp;}
-      if(this.k<0){
-        // Splice when it must, or a little earlier at a calm moment (not on a drum hit), so beats are not doubled or cut.
-        const lo=this.dmin+xf*(P-1)+4, hi=this.dmin+this.jmax+this.sl+8;
-        if(P>1&&d<lo+this.sl&&(d<lo||this.calmT())){const j=this.best(Math.floor(this.rp),-1,1e9);this.rp2=this.rp-j;this.k=0;}
-        else if(P<1&&d>hi-this.sl&&(d>hi||this.calmT())){const j=this.best(Math.floor(this.rp),1,Math.floor(d-this.dmin-4));this.rp2=this.rp+j;this.k=0;}
+      if(this.t===0){ // a new slice: the old 'b' becomes 'a' (fading out), a new 'b' starts (fading in)
+        const t0=this.w-this.lag(P);
+        if(this.w<2*this.lag(P)+this.C){this.a=t0;this.b=t0;}
+        else{const c=this.b;this.a=c;this.b=this.pick(c,t0);}
+        this.P=P;
       }
-      let vl=this.at(L,this.rp),vr=this.at(R,this.rp);
-      if(this.k>=0){const g=.5-.5*Math.cos(Math.PI*(this.k+.5)/xf);vl+=(this.at(L,this.rp2)-vl)*g;vr+=(this.at(R,this.rp2)-vr)*g;
-        this.rp2+=P;if(++this.k>=xf){this.rp=this.rp2;this.k=-1;}}
-      yl[n]=vl;yr[n]=vr;this.rp+=P;
+      const ga=win[this.t+H],gb=win[this.t];
+      yl[n]=this.at(L,this.a)*ga+this.at(L,this.b)*gb;
+      yr[n]=this.at(R,this.a)*ga+this.at(R,this.b)*gb;
+      this.a+=this.P;this.b+=this.P;
+      if(++this.t>=H)this.t=0;
     }
   }
 }
@@ -1569,7 +1561,7 @@ function bgOutSheet(){
 try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
 // ---- Speed and pitch (independent) ----
 // Speed: the audio element's own playbackRate, with pitch kept (preservesPitch).
-// Pitch: an AudioWorklet (resampling with waveform-matched splices) placed before the equalizer; it is only in the chain when pitch is not 0.
+// Pitch: an AudioWorklet (resampled, overlapping 70 ms slices blended smoothly) placed before the equalizer; it is only in the chain when pitch is not 0.
 let speedV=1, pitchV=0;
 try{ const ps=JSON.parse(localStorage.getItem('mm_ps')||'null'); if(ps){ speedV=Math.min(2,Math.max(0.5,Number(ps.speed)||1)); pitchV=Math.min(12,Math.max(-12,Math.round((Number(ps.pitch)||0)*10)/10)); } }catch(e){}
 function savePS(){ try{ localStorage.setItem('mm_ps',JSON.stringify({speed:speedV,pitch:pitchV})); }catch(e){} }
