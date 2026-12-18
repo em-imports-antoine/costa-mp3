@@ -1510,16 +1510,23 @@ function kickAudio(hard){
   if(hard && c.state==='running'){ try{ c.suspend().then(go,go); }catch(e){ go(); } } else go();
 }
 (function(){
-  let lastCT=-1, lastAT=-1, same=0;
+  // Each kick briefly stops the sound. If a kick does not change what the engine reports, kicking again only makes the
+  // music stutter every 2 seconds (it happened with Pitch on), so the watchdog gives up after 2 tries until the next
+  // play, song change or return to the app. A tap can still switch the sound back on.
+  let lastCT=-1, lastAT=-1, same=0, wdKicks=0;
+  const wdReset=()=>{ wdKicks=0; same=0; };
+  onAudio('play',wdReset); onAudio('loadstart',wdReset);
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden) wdReset(); });
+  const wdKick=hard=>{ if(wdKicks>=2) return; wdKicks++; kickAudio(hard); };
   setInterval(()=>{
     const g=eqGraph; if(!g || audio.paused || document.hidden){ same=0; lastAT=-1; return; }
     const at=audio.currentTime, moving=lastAT>=0 && at!==lastAT; lastAT=at;
     if(!moving){ same=0; return; }
-    if(g.ctx.state!=='running'){ kickAudio(false); return; }
+    if(g.ctx.state!=='running'){ wdKick(false); return; }
     // The song is moving, so the engine's clock must be moving too.
     const ct=g.ctx.currentTime, stuck = ct===lastCT; lastCT=ct;
     same = stuck ? same+1 : 0;
-    if(same>=2){ same=0; kickAudio(true); }
+    if(same>=2){ same=0; wdKick(true); }
   },1000);
   const back=()=>{ if(!document.hidden) setTimeout(()=>kickAudio(false),200); };
   document.addEventListener('visibilitychange',back); window.addEventListener('pageshow',back); window.addEventListener('focus',back);
