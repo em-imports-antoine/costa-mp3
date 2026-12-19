@@ -66,7 +66,7 @@ input[type=range]{flex:1;accent-color:var(--acc);height:28px}
 #shBody>.mhead:first-child{padding-right:48px}
 .sh .mi2{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .sh .btn{width:100%;margin-bottom:8px;text-align:left}
-.sh input[type=text]{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:16px;margin-bottom:8px}
+.sh input[type=text],.sh input[type=search]{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:16px;margin-bottom:8px}
 #bar{display:flex;align-items:center;gap:10px;cursor:pointer}
 #bar .mi{flex:1;min-width:0}
 #bar .ib{padding:7px}
@@ -1285,9 +1285,9 @@ function parseName(fn){
   return {artist:'', title:n||fn};
 }
 
-async function importFiles(files, intoList){
+async function importFiles(files, intoList, quiet){
   let added=0, skipped=0, bad=0; const ids=[];
-  say('Reading '+files.length+' file'+(files.length===1?'':'s')+'...');
+  if(!quiet) say('Reading '+files.length+' file'+(files.length===1?'':'s')+'...');
   for(const f of files){
     if(!/\.(mp3|m4a|aac|flac|wav|ogg|opus|aif|aiff|caf)$/i.test(f.name) && !(f.type||'').startsWith('audio/')){ bad++; continue; }
     const dup=songs.find(s=>s.name===f.name && s.size===f.size);
@@ -1306,11 +1306,12 @@ async function importFiles(files, intoList){
     let n=0; for(const i of ids) if(!intoList.songIds.includes(i)){ intoList.songIds.push(i); n++; }
     if(n){ await saveList(intoList); if(ctx && view==='list' && openId===intoList.id) ctx=plSongs(intoList).map(x=>x.id); }
     render(); buildOrder();
-    say('Added '+n+' song'+(n===1?'':'s')+' to '+intoList.name+(bad?', '+bad+' not audio':''));
-    return;
+    if(!quiet) say('Added '+n+' song'+(n===1?'':'s')+' to '+intoList.name+(bad?', '+bad+' not audio':''));
+    return {added:n, skipped, bad};
   }
   render(); buildOrder(); askPersist();
-  say('Added '+added+' song'+(added===1?'':'s')+(skipped?', '+skipped+' already in library':'')+(bad?', '+bad+' not audio':''));
+  if(!quiet) say('Added '+added+' song'+(added===1?'':'s')+(skipped?', '+skipped+' already in library':'')+(bad?', '+bad+' not audio':''));
+  return {added, skipped, bad};
 }
 
 const ytURL=q=>'https://www.youtube.com/results?search_query='+encodeURIComponent(q);
@@ -1899,7 +1900,7 @@ function render(){
   $('#add').textContent = view==='list' ? '+ Add to playlist' : '+ Add songs';
   if(view==='home' && songs.length){ renderHome(list); return; }
   if(view==='songs' || view==='home'){
-    if(!songs.length){ list.innerHTML='<div class="empty">Your library is empty.<br>Tap <b>+ Add songs</b> and choose your MP3 files from the Files app. They are stored on this phone and play offline.<br><button class="btn acc" id="add2">+ Add songs</button><br><br><button class="btn" id="rst2">Restore from a backup</button></div>'; $('#add2').onclick=()=>$('#file').click(); $('#rst2').onclick=()=>$('#bkfile').click(); return; }
+    if(!songs.length){ list.innerHTML='<div class="empty">Your library is empty.<br>Tap <b>+ Add songs</b> and choose your MP3 files from the Files app. They are stored on this phone and play offline.<br><button class="btn acc" id="add2">+ Add songs</button><br><br><button class="btn" id="rst2">Restore from a backup</button></div>'; $('#add2').onclick=()=>addChooser(); $('#rst2').onclick=()=>$('#bkfile').click(); return; }
     list.append(toolsRow());
     const vis=songs.filter(s=>!q || (s.title+' '+s.artist).toLowerCase().includes(q)); visIds=vis.map(s=>s.id);
     for(const s of vis) list.append(songRow(s,null,false));
@@ -2304,7 +2305,170 @@ $('#seldel').onclick=async()=>{
 $('#tEq').onclick=()=>{ exitSelect(); view='eq'; openId=null; editMode=false; $('#edit').textContent='Edit'; render(); };
 $('#shClose').onclick=closeSheet; $('#shX').onclick=closeSheet;
 $('#sheet').addEventListener('click',e=>{ if(e.target.id==='sheet') closeSheet(); });
-$('#add').onclick=()=>$('#file').click();
+/* ---------- Google Drive import (signs into Google directly, skips the iPhone file picker) ---------- */
+const GD={cid:localStorage.getItem('mm_gdrive_cid')||'', tok:'', exp:0, email:'', client:null, busy:false, stop:false};
+const GD_AUDIO=/\.(mp3|m4a|aac|flac|wav|ogg|opus|aif|aiff|caf)$/i;
+const GD_FOLDER='application/vnd.google-apps.folder';
+function addChooser(){
+  const pl = view==='list' ? plById(openId) : null;
+  openSheet(pl ? 'Add songs to '+pl.name : 'Add songs', b=>{
+    const mk=(t,sub,f,acc)=>{ const x=document.createElement('button'); x.className='btn'+(acc?' acc':''); x.style.cssText='display:block;padding:14px'; const a=document.createElement('div'); a.textContent=t; const c=document.createElement('div'); c.textContent=sub; c.style.cssText='font-size:12.5px;font-weight:400;opacity:.75;margin-top:2px'; x.append(a,c); x.onclick=f; b.append(x); };
+    mk('From the Files app','On My iPhone, iCloud Drive and other places',()=>{ closeSheet(); $('#file').click(); },true);
+    mk('From Google Drive','Signs into Google here, pick any of your accounts',()=>gdOpen(pl));
+  });
+}
+function gdLoadLib(){
+  if(window.google&&google.accounts&&google.accounts.oauth2) return Promise.resolve();
+  if(gdLoadLib.p) return gdLoadLib.p;
+  return gdLoadLib.p=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://accounts.google.com/gsi/client'; s.async=true; s.onload=()=>ok(); s.onerror=()=>{ gdLoadLib.p=null; no(new Error('Could not reach Google. Check your internet connection.')); }; document.head.append(s); });
+}
+function gdOpen(pl){
+  if(!GD.cid) return gdSetup(pl);
+  if(GD.tok && Date.now()<GD.exp) return gdBrowse(pl,{id:'root',name:'My Drive'},[]);
+  openSheet('Google Drive', b=>{
+    const p=document.createElement('p'); p.style.cssText='margin:0 0 12px;color:var(--mut);line-height:1.45'; p.textContent='Sign in to the Google account that has your songs. Google lets you choose the account, so pick the right one if you have more than one.'; b.append(p);
+    gdLoadLib().catch(()=>{});
+    const g=document.createElement('button'); g.className='btn acc'; g.style.textAlign='center'; g.textContent='Sign in with Google'; g.onclick=()=>gdSignIn(pl,g); b.append(g);
+    const c=document.createElement('button'); c.className='btn'; c.style.cssText='text-align:center;font-weight:400;font-size:13px'; c.textContent='Change the Google client ID'; c.onclick=()=>gdSetup(pl); b.append(c);
+  });
+}
+async function gdSignIn(pl,btn){
+  // Google needs this to run straight from the tap, so the library is loaded as soon as the sheet opens.
+  if(!(window.google&&google.accounts&&google.accounts.oauth2)){
+    btn.disabled=true; btn.textContent='Connecting to Google...';
+    try{ await gdLoadLib(); }catch(e){ btn.disabled=false; btn.textContent='Sign in with Google'; return say(e.message); }
+    btn.disabled=false; btn.textContent='Tap again to sign in'; return;
+  }
+  try{
+    GD.client=google.accounts.oauth2.initTokenClient({
+      client_id:GD.cid,
+      scope:'https://www.googleapis.com/auth/drive.readonly',
+      callback:async r=>{
+        if(r.error){ return say(r.error==='access_denied'?'Google access was not allowed':'Google sign-in failed: '+r.error); }
+        GD.tok=r.access_token; GD.exp=Date.now()+((+r.expires_in||3600)-60)*1000; GD.email='';
+        try{ const a=await gdApi('about?fields=user(emailAddress)'); GD.email=a.user&&a.user.emailAddress||''; }catch(e){}
+        gdBrowse(pl,{id:'root',name:'My Drive'},[]);
+      },
+      error_callback:e=>{
+        const t=e&&e.type;
+        if(t==='popup_failed_to_open') showWarn('The Google sign-in window could not open. Tap Sign in with Google again. Tap to close.');
+        else if(t==='popup_closed') say('Google sign-in was closed');
+        else say('Google sign-in failed'+(e&&e.message?': '+e.message:''));
+      }
+    });
+    GD.client.requestAccessToken({prompt:'select_account'});
+  }catch(e){ showWarn('Google sign-in could not start ('+(e&&e.message||e)+'). Check the client ID. Tap to close.'); }
+}
+async function gdApi(path){
+  const r=await fetch('https://www.googleapis.com/drive/v3/'+path,{headers:{Authorization:'Bearer '+GD.tok}});
+  if(r.status===401){ GD.tok=''; throw new Error('signed-out'); }
+  if(!r.ok){ let m=''; try{ m=(await r.json()).error.message; }catch(e){} throw new Error(m||('Google Drive error '+r.status)); }
+  return r.json();
+}
+async function gdList(q){
+  let out=[], page='';
+  do{
+    const d=await gdApi('files?pageSize=1000&orderBy=folder,name_natural&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&q='+encodeURIComponent(q)+(page?'&pageToken='+encodeURIComponent(page):''));
+    out=out.concat(d.files||[]); page=d.nextPageToken||'';
+  }while(page && out.length<5000);
+  return out.map(f=>{ if(f.mimeType==='application/vnd.google-apps.shortcut'&&f.shortcutDetails){ return {id:f.shortcutDetails.targetId, name:f.name, mimeType:f.shortcutDetails.targetMimeType, size:null}; } return f; })
+    .filter(f=>f.mimeType===GD_FOLDER || GD_AUDIO.test(f.name) || (f.mimeType||'').startsWith('audio/'));
+}
+function gdSignedOut(pl){ say('Google sign-in ran out. Please sign in again.'); gdOpen(pl); }
+async function gdBrowse(pl, here, trail, search){
+  const sel=new Map(); let items=[];
+  openSheet('', b=>{
+    $('#shClose').textContent='Close';
+    const top=document.createElement('div'); top.style.cssText='display:flex;align-items:center;gap:8px;margin:0 48px 10px 0;font-size:13px;color:var(--mut)';
+    const who=document.createElement('div'); who.style.cssText='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; who.textContent=GD.email?'Google Drive: '+GD.email:'Google Drive';
+    const sw=document.createElement('button'); sw.className='btn'; sw.style.cssText='width:auto;margin:0;padding:5px 10px;font-size:12.5px;flex:none'; sw.textContent='Switch account';
+    sw.onclick=()=>{ try{ if(GD.tok) google.accounts.oauth2.revoke(GD.tok,()=>{}); }catch(e){} GD.tok=''; GD.email=''; gdOpen(pl); };
+    top.append(who,sw); b.append(top);
+    const sr=document.createElement('input'); sr.type='search'; sr.placeholder='Search all of Google Drive'; sr.autocomplete='off'; sr.value=search||''; sr.style.cssText='width:100%;box-sizing:border-box;margin-bottom:10px';
+    sr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); const v=sr.value.trim(); v?gdBrowse(pl,{id:'search',name:'Search: '+v},[{id:'root',name:'My Drive'}],v):gdBrowse(pl,{id:'root',name:'My Drive'},[]); } };
+    b.append(sr);
+    const crumbs=document.createElement('div'); crumbs.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;font-size:14px';
+    const crumb=(t,f)=>{ const x=document.createElement('button'); x.className='btn'; x.style.cssText='width:auto;margin:0;padding:5px 10px;font-size:13px'; x.textContent=t; x.onclick=f; crumbs.append(x); };
+    if(here.id==='root'||here.id==='shared'){
+      const on=here.id; crumb('My Drive',()=>gdBrowse(pl,{id:'root',name:'My Drive'},[])); crumb('Shared with me',()=>gdBrowse(pl,{id:'shared',name:'Shared with me'},[]));
+      [...crumbs.children][on==='root'?0:1].classList.add('acc');
+    } else {
+      trail.forEach((t,i)=>crumb('‹ '+t.name,()=>gdBrowse(pl,t,trail.slice(0,i))));
+      const cur=document.createElement('b'); cur.textContent=here.name; cur.style.cssText='overflow-wrap:anywhere'; crumbs.append(cur);
+    }
+    b.append(crumbs);
+    const box=document.createElement('div'); box.textContent='Loading...'; box.style.cssText='color:var(--mut);min-height:60px'; b.append(box);
+    const allb=document.createElement('button'); allb.className='btn'; allb.style.textAlign='center'; allb.hidden=true;
+    const go=document.createElement('button'); go.className='btn acc'; go.style.cssText='text-align:center;position:sticky;bottom:0'; go.disabled=true; go.textContent='Tick the songs to add';
+    b.append(allb,go);
+    const upd=()=>{ go.disabled=!sel.size; go.textContent=sel.size?'Add '+sel.size+' song'+(sel.size===1?'':'s')+(pl?' to '+pl.name:''):'Tick the songs to add'; const aud=items.filter(f=>f.mimeType!==GD_FOLDER); allb.hidden=aud.length<2; allb.textContent=aud.every(f=>sel.has(f.id))?'Untick all':'Tick all '+aud.length+' songs here'; };
+    allb.onclick=()=>{ const aud=items.filter(f=>f.mimeType!==GD_FOLDER); const all=aud.every(f=>sel.has(f.id)); aud.forEach(f=>all?sel.delete(f.id):sel.set(f.id,f)); box.querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=!all); upd(); };
+    go.onclick=()=>{ const files=[...sel.values()]; closeSheet(); gdDownload(files,pl); };
+    const q = search ? "trashed=false and name contains '"+search.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'"
+      : here.id==='shared' ? 'sharedWithMe=true and trashed=false'
+      : "'"+here.id+"' in parents and trashed=false";
+    gdList(q).then(list=>{
+      items=list; box.textContent=''; box.style.minHeight='';
+      if(!list.length){ box.textContent=search?'No songs or folders match.':'No songs or folders here.'; box.style.padding='8px 0 14px'; }
+      for(const f of list){
+        const row=document.createElement('label'); row.style.cssText='display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);cursor:pointer';
+        const ic=document.createElement('span'); ic.style.cssText='flex:none;width:24px;text-align:center;font-size:18px';
+        const nm=document.createElement('span'); nm.style.cssText='flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.3'; nm.textContent=f.name;
+        if(f.mimeType===GD_FOLDER){
+          ic.textContent='📁'; const ar=document.createElement('span'); ar.textContent='›'; ar.style.cssText='color:var(--mut);font-size:20px';
+          row.append(ic,nm,ar); row.onclick=e=>{ e.preventDefault(); gdBrowse(pl,{id:f.id,name:f.name},search?[{id:'root',name:'My Drive'}]:trail.concat([here])); };
+        } else {
+          const have=songs.some(s=>s.name===f.name && f.size && s.size===+f.size);
+          const cb=document.createElement('input'); cb.type='checkbox'; cb.style.cssText='flex:none;width:22px;height:22px;margin:0;accent-color:var(--acc)';
+          cb.onchange=()=>{ cb.checked?sel.set(f.id,f):sel.delete(f.id); upd(); };
+          const sz=document.createElement('span'); sz.style.cssText='flex:none;color:var(--mut);font-size:12.5px'; sz.textContent=(have?'In library · ':'')+(f.size?(f.size/1048576).toFixed(1)+' MB':'');
+          row.append(cb,nm,sz);
+        }
+        box.append(row);
+      }
+      upd();
+    }).catch(e=>{ if(e.message==='signed-out') return gdSignedOut(pl); box.textContent='Could not load Google Drive: '+e.message; });
+  });
+}
+async function gdDownload(files,pl){
+  if(GD.busy) return say('Already downloading from Google Drive');
+  GD.busy=true; GD.stop=false; let added=0, skipped=0, failed=0, i=0;
+  const bar=document.createElement('div'); bar.style.cssText='position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 10px);z-index:14;background:var(--card);border:1px solid var(--line);color:var(--txt);padding:10px 12px;border-radius:12px;font-size:14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.4)';
+  const tx=document.createElement('div'); tx.style.cssText='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const st=document.createElement('button'); st.className='btn'; st.style.cssText='padding:5px 10px;font-size:13px'; st.textContent='Stop'; st.onclick=()=>{ GD.stop=true; st.disabled=true; st.textContent='Stopping'; };
+  bar.append(tx,st); document.body.append(bar);
+  try{
+    for(const f of files){
+      if(GD.stop) break; i++;
+      if(Date.now()>GD.exp){ showWarn('Google sign-in ran out after an hour. Open Add songs, From Google Drive again to add the rest. Tap to close.'); break; }
+      tx.textContent='Google Drive: downloading '+i+' of '+files.length+': '+f.name;
+      try{
+        const r=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+'?alt=media&supportsAllDrives=true',{headers:{Authorization:'Bearer '+GD.tok}});
+        if(!r.ok) throw new Error('status '+r.status);
+        const blob=await r.blob();
+        const type=(f.mimeType||'').startsWith('audio/')?f.mimeType:(blob.type||'audio/mpeg');
+        const res=await importFiles([new File([blob],f.name,{type})], pl, true);
+        if(res){ added+=res.added; skipped+=res.skipped; }
+      }catch(e){ failed++; }
+    }
+  } finally {
+    bar.remove(); GD.busy=false;
+  }
+  say((GD.stop?'Stopped. ':'')+'Added '+added+' song'+(added===1?'':'s')+(pl?' to '+pl.name:'')+(skipped?', '+skipped+' already in library':'')+(failed?', '+failed+' could not download':''));
+}
+function gdSetup(pl){
+  openSheet('Connect Google Drive (one time)', b=>{
+    const p=document.createElement('div'); p.style.cssText='color:var(--mut);line-height:1.45;font-size:14px;margin-bottom:12px';
+    p.innerHTML='Google asks every app for its own "client ID". You make it once in Google\'s website, then paste it below. The steps are in the Claude chat. Short version:'
+      +'<ol style="padding-left:20px;margin:8px 0 0"><li>Open <b>console.cloud.google.com</b> and make a project.</li><li>Turn on <b>Google Drive API</b>.</li><li>In <b>Google Auth Platform</b>, choose <b>External</b> and add your Google accounts as <b>test users</b>.</li><li>Make a <b>Web application</b> client with the origin <b>https://em-imports-antoine.github.io</b></li><li>Copy the <b>Client ID</b> and paste it here.</li></ol>';
+    b.append(p);
+    const i=document.createElement('input'); i.type='text'; i.placeholder='Paste the Client ID (ends with .apps.googleusercontent.com)'; i.autocomplete='off'; i.autocapitalize='off'; i.spellcheck=false; i.value=GD.cid; i.style.cssText='width:100%;box-sizing:border-box;margin-bottom:10px';
+    const g=document.createElement('button'); g.className='btn acc'; g.style.textAlign='center'; g.textContent='Save';
+    g.onclick=()=>{ const v=i.value.trim().replace(/\s+/g,''); if(!/^[\w-]+\.apps\.googleusercontent\.com$/.test(v)) return say('That does not look like a Client ID. It ends with .apps.googleusercontent.com'); GD.cid=v; GD.tok=''; localStorage.setItem('mm_gdrive_cid',v); say('Client ID saved'); gdOpen(pl); };
+    b.append(i,g);
+  });
+}
+$('#add').onclick=()=>addChooser();
 $('#file').onchange=e=>{ const f=[...e.target.files]; e.target.value=''; const pl=view==='list'?plById(openId):null; if(f.length) importFiles(f,pl).catch(err=>showWarn('Adding songs failed: '+(err&&err.message||err)+'. Tap to close.')); else say('No files were selected'); };
 $('#edit').onclick=()=>{ if(selMode) exitSelect(); editMode=!editMode; $('#edit').textContent=editMode?'Done':'Edit'; render(); };
 $('#q').addEventListener('input',render);
