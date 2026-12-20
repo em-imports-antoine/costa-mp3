@@ -391,6 +391,8 @@ header .btn{flex:none;white-space:nowrap}
 #feq,#fvinyl,#fshare,#fconnect{grid-column:span 3;order:2;flex-direction:column;gap:3px;font-size:13px;padding:6px 2px}
 #feq svg,#fvinyl svg,#fshare svg,#fconnect svg{width:20px;height:20px}
 @media (max-width:360px){#feq,#fvinyl,#fshare,#fconnect{font-size:11.5px}}
+/* Fully rounded (pill) buttons at the bottom of the full player. */
+.fxrow .eqbtn{border-radius:999px}
 </style>
 </head>
 <body>
@@ -1510,12 +1512,12 @@ function vinylNoise(c){
   const scratch=[]; for(let k=0;k<Math.round(sr*0.0012);k++) scratch.push((R()*2-1)*Math.exp(-k/(sr*0.0003)));
   for(let ch=0;ch<2;ch++){
     const d=buf.getChannelData(ch); let lp=0;
-    for(let i=0;i<len;i++){ lp+=((R()*2-1)-lp)*0.35; d[i]=lp*0.011; }
+    for(let i=0;i<len;i++){ lp+=((R()*2-1)-lp)*0.35; d[i]=lp*0.005; }
     const tick=(at,amp,ms)=>{ const n=Math.max(3,Math.round(sr*ms/1000)), tau=n/4; for(let k=0;k<n;k++) d[(at+k)%len]+=amp*(R()*2-1)*Math.exp(-k/tau); };
     const secs=len/sr;
-    for(let k=0,n=Math.round(secs*9);k<n;k++){ const r=R(); tick(Math.floor(R()*len),0.015+0.07*r*r,0.15+R()*0.6); }
+    for(let k=0,n=Math.round(secs*6);k<n;k++){ const r=R(); tick(Math.floor(R()*len),0.02+0.09*r*r,0.15+R()*0.5); }
     for(let k=0,n=Math.round(secs*0.4);k<n;k++) tick(Math.floor(R()*len),0.12+R()*0.16,0.8+R()*1.6);
-    for(let r=0;r<5;r++){ const at=Math.round((r*rot+0.55)*sr)+(ch?2:0); scratch.forEach((v,k)=>{ d[(at+k)%len]+=v*0.16; }); }
+    for(let r=0;r<5;r++){ const at=Math.round((r*rot+0.55)*sr)+(ch?2:0); scratch.forEach((v,k)=>{ d[(at+k)%len]+=v*0.45; }); }
   }
   return buf;
 }
@@ -1534,11 +1536,38 @@ function buildVinyl(g){
   g.treb.connect(dry); dry.connect(g.lim);
   g.treb.connect(hp); hp.connect(warm); warm.connect(mid); mid.connect(lp); lp.connect(pad); pad.connect(sat); sat.connect(dly); dly.connect(wet); wet.connect(g.lim);
   const ns=c.createBufferSource(); ns.buffer=vinylNoise(c); ns.loop=true;
-  const nhp=f('highpass',250,0.7), nlp=f('lowpass',7500,0.7), ng=c.createGain(); ng.gain.value=0;
+  const nhp=f('highpass',180,0.7), nlp=f('lowpass',9000,0.7), ng=c.createGain(); ng.gain.value=0;
   ns.connect(nhp); nhp.connect(nlp); nlp.connect(ng); ng.connect(g.lim);
   try{ wow.start(); flt.start(); ns.start(); }catch(e){}
-  return g.vn={wet,dry,ng};
+  return g.vn={wet,dry,ng,drop:needleDrop(c)};
 }
+// The needle landing on the record: a sharp click, a soft thump from the tone arm, then a short scratchy slide
+// into the groove. Played when a song starts and when Vinyl is switched on.
+function needleDrop(c){
+  const sr=c.sampleRate, len=Math.round(sr*0.9), buf=c.createBuffer(2,len,sr), R=Math.random;
+  for(let ch=0;ch<2;ch++){
+    const d=buf.getChannelData(ch); let lp=0, ph=0;
+    for(let i=0;i<len;i++){
+      const t=i/sr;
+      ph+=2*Math.PI*(45+50*Math.exp(-t/0.03))/sr;
+      let v=Math.sin(ph)*0.5*Math.exp(-t/0.07);
+      if(t<0.004) v+=(R()*2-1)*0.75*Math.exp(-t/0.0008);
+      lp+=((R()*2-1)-lp)*0.5;
+      if(t>0.01) v+=lp*0.07*Math.exp(-(t-0.01)/0.18);
+      d[i]=v;
+    }
+    const tick=(at,amp)=>{ const n=Math.round(sr*0.0012); for(let k=0;k<n;k++) d[Math.min(len-1,at+k)]+=amp*(R()*2-1)*Math.exp(-k/(n/4)); };
+    for(let k=0;k<14;k++) tick(Math.round((0.04+R()*0.7)*sr),0.08+R()*0.18);
+  }
+  return buf;
+}
+let dropT=0;
+function playDrop(){
+  const g=eqGraph; if(!vinylOn || !g || !g.vn || audio.paused) return;
+  const n=Date.now(); if(n-dropT<2500) return; dropT=n;
+  try{ const b=g.ctx.createBufferSource(), v=g.ctx.createGain(); b.buffer=g.vn.drop; v.gain.value=0.9; b.connect(v); v.connect(g.lim); b.start(); }catch(e){}
+}
+onAudio('play',()=>{ if(audio.currentTime<0.6) playDrop(); });
 function applyVinyl(){
   const g=eqGraph; if(!g || (!vinylOn && !g.vn)) return;
   const v=buildVinyl(g), t=g.ctx.currentTime;
@@ -1551,7 +1580,7 @@ function vinylLabel(){ const b=$('#fvinyl'); if(!b) return; b.classList.toggle('
 function setVinyl(on){
   if(on && !ensureGraph()) return;
   vinylOn=on; try{ localStorage.setItem('mm_vinyl',on?'1':'0'); }catch(e){}
-  applyVinyl(); vinylLabel(); keepPlaying();
+  applyVinyl(); vinylLabel(); keepPlaying(); if(on) setTimeout(playDrop,150);
   say(on?'Vinyl is on: warm old-record sound with crackle':'Vinyl is off');
 }
 // Another app (a video in Facebook, a call...) can take the sound away. While Pitch, the Equalizer or Crossfade is on,
