@@ -385,6 +385,12 @@ header .btn{flex:none;white-space:nowrap}
 #klast{margin:0 14px 8px;min-height:40px;flex-direction:row}
 #klast[hidden]{display:none}
 #fkara{grid-column:span 2;order:1}
+/* Vinyl joins the bottom row: Speed, Pitch, Karaoke on top; Equalizer, Vinyl, Share, Connect below, icon above the word. */
+.fxrow{grid-template-columns:repeat(12,minmax(0,1fr))}
+#fspeed,#fpitch,#fkara{grid-column:span 4}
+#feq,#fvinyl,#fshare,#fconnect{grid-column:span 3;order:2;flex-direction:column;gap:3px;font-size:13px;padding:6px 2px}
+#feq svg,#fvinyl svg,#fshare svg,#fconnect svg{width:20px;height:20px}
+@media (max-width:360px){#feq,#fvinyl,#fshare,#fconnect{font-size:11.5px}}
 </style>
 </head>
 <body>
@@ -446,6 +452,7 @@ header .btn{flex:none;white-space:nowrap}
       <button class="btn eqbtn" id="fspeed"><svg viewBox="0 0 24 24"><path d="M12 4a9 9 0 0 0-9 9c0 2.4.9 4.6 2.5 6.2l1.4-1.4A7 7 0 1 1 19 13c0 1.9-.8 3.7-2 5l1.4 1.4A9 9 0 0 0 12 4zm4.2 4.4l-5.3 4.1a1.5 1.5 0 1 0 2.1 2.1z"/></svg><span>Speed</span></button>
       <button class="btn eqbtn" id="fpitch"><svg viewBox="0 0 24 24"><path d="M3 17h2V7H3zm4 3h2V4H7zm4-5h2V9h-2zm4 3h2V6h-2zm4-4h2v-2h-2z"/></svg><span>Pitch</span></button>
       <button class="btn eqbtn" id="fkara"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg><span>Karaoke</span></button>
+      <button class="btn eqbtn" id="fvinyl" aria-pressed="false"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zm0 6.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8zm0 2.4a1 1 0 1 0 0 2a1 1 0 1 0 0-2zM4.6 12a7.4 7.4 0 0 1 7.4-7.4v1.1A6.3 6.3 0 0 0 5.7 12zm14.8 0a7.4 7.4 0 0 1-7.4 7.4v-1.1a6.3 6.3 0 0 0 6.3-6.3z"/></svg><span>Vinyl</span></button>
       <button class="btn eqbtn" id="fshare"><svg viewBox="0 0 24 24"><path d="M12 2l4.5 4.5-1.4 1.4L13 5.8V15h-2V5.8L8.9 7.9 7.5 6.5zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/></svg><span>Share</span></button>
       <button class="btn eqbtn" id="fconnect"><svg viewBox="0 0 24 24"><path d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-3.5l-1.7-2H20V6H4v9h3.2l-1.7 2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm9 9l6 8H6z"/></svg><span>Connect</span></button>
     </div>
@@ -1460,7 +1467,7 @@ try{ const sv=JSON.parse(localStorage.getItem('mm_eq')||'null'); if(sv&&Array.is
 function saveEQ(){ try{ localStorage.setItem('mm_eq',JSON.stringify({bands:eqBands,pre:eqPre,preset:eqPreset,bass:bassV,treb:trebV,on:eqOn,tone:toneOn})); }catch(e){} }
 // True when the saved equalizer or bass/treble actually changes the sound, so the audio engine must be on to hear it.
 // A flat equalizer leaves the engine off, which keeps normal background play on iPhone.
-function fxWanted(){ return (eqOn && (eqPre!==0 || eqBands.some(v=>v!==0))) || (toneOn && (bassV!==0 || trebV!==0)); }
+function fxWanted(){ return vinylOn || (eqOn && (eqPre!==0 || eqBands.some(v=>v!==0))) || (toneOn && (bassV!==0 || trebV!==0)); }
 // iPhone only lets the audio engine start during a tap; started any other way (car, lock screen) it can stay silent.
 function inTap(){ const u=navigator.userActivation; return !u || u.isActive; }
 function fxOnPlay(){ if(fxWanted() && !eqGraph && inTap()) ensureGraph(); }
@@ -1477,7 +1484,7 @@ function initEQ(){
     const lim=ctx.createDynamicsCompressor(); lim.threshold.value=0; lim.knee.value=8; lim.ratio.value=1; lim.attack.value=0.003; lim.release.value=0.25;
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
-    eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ();
+    eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ(); applyVinyl();
     ctx.onstatechange=()=>{ if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused) ctx.resume().catch(()=>{}); },ms)); };
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
@@ -1492,6 +1499,61 @@ function applyEQ(){
 document.addEventListener('visibilitychange',()=>{ if(eqGraph && eqGraph.ctx.state!=='running' && !audio.paused) eqGraph.ctx.resume().catch(()=>{}); });
 onAudio('play',()=>{ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); });
 function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch(()=>{}); return true; }
+// ---- Vinyl: the music sounds like an old long-play record ----
+// Narrower, warmer sound (less deep bass and less top, a little mid push), soft tape-like saturation,
+// a slow gentle wobble in pitch (a record that is not perfectly flat), and surface hiss, crackle and pops.
+// The crackle loop lasts 5 turns of a 33 1/3 record (1.8 s each), with one small scratch that comes round every turn.
+// It sits after the equalizer, just before the limiter. Built the first time it is switched on. Setting 'mm_vinyl'.
+let vinylOn=false; try{ vinylOn=localStorage.getItem('mm_vinyl')==='1'; }catch(e){}
+function vinylNoise(c){
+  const sr=c.sampleRate, rot=1.8, len=Math.round(sr*rot*5), buf=c.createBuffer(2,len,sr), R=Math.random;
+  const scratch=[]; for(let k=0;k<Math.round(sr*0.0012);k++) scratch.push((R()*2-1)*Math.exp(-k/(sr*0.0003)));
+  for(let ch=0;ch<2;ch++){
+    const d=buf.getChannelData(ch); let lp=0;
+    for(let i=0;i<len;i++){ lp+=((R()*2-1)-lp)*0.35; d[i]=lp*0.011; }
+    const tick=(at,amp,ms)=>{ const n=Math.max(3,Math.round(sr*ms/1000)), tau=n/4; for(let k=0;k<n;k++) d[(at+k)%len]+=amp*(R()*2-1)*Math.exp(-k/tau); };
+    const secs=len/sr;
+    for(let k=0,n=Math.round(secs*9);k<n;k++){ const r=R(); tick(Math.floor(R()*len),0.015+0.07*r*r,0.15+R()*0.6); }
+    for(let k=0,n=Math.round(secs*0.4);k<n;k++) tick(Math.floor(R()*len),0.12+R()*0.16,0.8+R()*1.6);
+    for(let r=0;r<5;r++){ const at=Math.round((r*rot+0.55)*sr)+(ch?2:0); scratch.forEach((v,k)=>{ d[(at+k)%len]+=v*0.16; }); }
+  }
+  return buf;
+}
+function buildVinyl(g){
+  if(g.vn) return g.vn;
+  const c=g.ctx, f=(type,fr,q,gain)=>{ const b=c.createBiquadFilter(); b.type=type; b.frequency.value=fr; b.Q.value=q; if(gain) b.gain.value=gain; return b; };
+  const hp=f('highpass',60,0.6), warm=f('lowshelf',220,0.7,2), mid=f('peaking',1800,0.8,2.5), lp=f('lowpass',9000,0.5);
+  const pad=c.createGain(); pad.gain.value=0.6;
+  const sat=c.createWaveShaper(), cv=new Float32Array(1025); for(let i=0;i<1025;i++){ const x=i/512-1; cv[i]=Math.tanh(1.6*x)/Math.tanh(1.6); } sat.curve=cv; sat.oversample='2x';
+  // Wow: a slow wobble in the delay time bends the pitch by about 0.2%.
+  const dly=c.createDelay(0.05); dly.delayTime.value=0.006;
+  const wow=c.createOscillator(), wowG=c.createGain(); wow.frequency.value=0.55; wowG.gain.value=0.0005; wow.connect(wowG); wowG.connect(dly.delayTime);
+  const flt=c.createOscillator(), fltG=c.createGain(); flt.frequency.value=6.5; fltG.gain.value=0.00003; flt.connect(fltG); fltG.connect(dly.delayTime);
+  const wet=c.createGain(), dry=c.createGain(); wet.gain.value=0; dry.gain.value=1;
+  try{ g.treb.disconnect(); }catch(e){}
+  g.treb.connect(dry); dry.connect(g.lim);
+  g.treb.connect(hp); hp.connect(warm); warm.connect(mid); mid.connect(lp); lp.connect(pad); pad.connect(sat); sat.connect(dly); dly.connect(wet); wet.connect(g.lim);
+  const ns=c.createBufferSource(); ns.buffer=vinylNoise(c); ns.loop=true;
+  const nhp=f('highpass',250,0.7), nlp=f('lowpass',7500,0.7), ng=c.createGain(); ng.gain.value=0;
+  ns.connect(nhp); nhp.connect(nlp); nlp.connect(ng); ng.connect(g.lim);
+  try{ wow.start(); flt.start(); ns.start(); }catch(e){}
+  return g.vn={wet,dry,ng};
+}
+function applyVinyl(){
+  const g=eqGraph; if(!g || (!vinylOn && !g.vn)) return;
+  const v=buildVinyl(g), t=g.ctx.currentTime;
+  v.wet.gain.setTargetAtTime(vinylOn?1:0,t,0.08); v.dry.gain.setTargetAtTime(vinylOn?0:1,t,0.08);
+  v.ng.gain.setTargetAtTime(vinylOn && !audio.paused ? 0.9 : 0, t, 0.04);
+}
+// The crackle only plays while the song plays.
+onAudio('play',applyVinyl); onAudio('pause',applyVinyl); onAudio('ended',applyVinyl);
+function vinylLabel(){ const b=$('#fvinyl'); if(!b) return; b.classList.toggle('on',vinylOn); b.setAttribute('aria-pressed',vinylOn?'true':'false'); }
+function setVinyl(on){
+  if(on && !ensureGraph()) return;
+  vinylOn=on; try{ localStorage.setItem('mm_vinyl',on?'1':'0'); }catch(e){}
+  applyVinyl(); vinylLabel(); keepPlaying();
+  say(on?'Vinyl is on: warm old-record sound with crackle':'Vinyl is off');
+}
 // Another app (a video in Facebook, a call...) can take the sound away. While Pitch, the Equalizer or Crossfade is on,
 // the song then keeps counting but stays silent, because iPhone leaves the audio engine switched off.
 // kickAudio() switches the engine back on; the watchdog below notices the silence and calls it.
@@ -2243,6 +2305,8 @@ $('#fmore').onclick=moreSheet;
 $('#fqueue').onclick=queueSheet;
 $('#fspeed').onclick=speedSheet;
 $('#fpitch').onclick=pitchSheet;
+$('#fvinyl').onclick=()=>setVinyl(!vinylOn);
+vinylLabel();
 // Share: the song file itself where the phone allows it (AirDrop, WhatsApp...), otherwise its name.
 $('#fshare').onclick=async()=>{
   const sg=songs.find(x=>x.id===curId); if(!sg){ say('Nothing playing'); return; }
