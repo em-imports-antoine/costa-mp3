@@ -582,7 +582,7 @@ let eqCv = null, eqOv = false;
 let toneOn = false, limitOn = false, bassV = 0, trebV = 0, eqDirty = true, eqRaf = 0;
 let eqOn = false, eqGraph = null, eqBands = [0,0,0,0,0,0,0,0,0,0], eqPre = 0, eqPreset = 'Flat';
 let lyricsOn = false, lyr = {id:null,lines:null}, lyrIdx = -1, lyrHold = 0, memLyr = new Map();
-let selMode = false, sel = new Set(), visIds = [], sortMode = 'title', listSort = 'manual';
+let selMode = false, sel = new Set(), visIds = [], sortMode = 'title', listSort = 'manual', plSort = 'manual';
 let editMode = false, sleepTimer = null, sleepIdx = 0;
 let ctxPl = null; // the playlist the current list of songs comes from (null = all songs)
 let queue = []; // songs lined up with "Play next" / "Add to queue"; they play before the list carries on
@@ -1267,6 +1267,21 @@ function updateSel(){
   $('#selact').disabled=d.disabled=!sel.size;
 }
 function enterSelect(){ selMode=true; editMode=false; $('#edit').textContent='Edit'; sel.clear(); $('#selbar').hidden=false; updateSel(); render(); }
+// Playlists page order: A-Z, or by hand (p.ord, saved inside each playlist). New playlists go last until they are moved.
+const ordOf = p => p.ord==null ? Infinity : p.ord;
+const byName = (a,b) => (a.name||'').localeCompare(b.name||'',undefined,{sensitivity:'base',numeric:true}) || a.id-b.id;
+const byHand = (a,b) => { const x=ordOf(a), y=ordOf(b); return x===y ? a.id-b.id : x<y ? -1 : 1; };
+function sortLists(){ playlists.sort(plSort==='name'?byName:byHand); }
+async function savePlOrder(ids){
+  const at=new Map(ids.map((id,i)=>[id,i]));
+  for(const p of playlists){ const i=at.get(String(p.id)); if(i!=null && p.ord!==i){ p.ord=i; await saveList(p); } }
+}
+function plSortSheet(){
+  openSheet('Sort playlists by', b=>{ for(const [k,l] of [['manual','Manual (drag playlists to move)'],['name','Name (A-Z)']]){
+    const x=document.createElement('button'); x.className='btn'; x.textContent=(plSort===k?'\u2713  ':'')+l;
+    x.onclick=()=>{ plSort=k; closeSheet(); render(); };
+    b.append(x); } });
+}
 function sortSheet(){
   const inList=view==='list', cur=inList?listSort:sortMode;
   const opts=[['title','Title (A-Z)'],['artist','Artist (A-Z)'],['recent','Recently added']]; if(inList) opts.unshift(['manual','Manual (drag songs to move)']);
@@ -2037,18 +2052,18 @@ function songRow(s, playCtx, inList){
     p.onclick=e=>{ e.stopPropagation(); songMenu(s,inList); }; d.append(p);
     if(inList && listSort==='manual'){
       const g=document.createElement('div'); g.className='grip'; g.setAttribute('aria-label','Drag to move'); g.innerHTML=svg('grip');
-      g.onclick=e=>e.stopPropagation(); gripDrag(g,d); d.append(g);
+      g.onclick=e=>e.stopPropagation(); gripDrag(g,d,saveSongOrder(openId)); d.append(g);
     }
   }
   d.dataset.id=s.id;
   return d;
 }
-// Manual order: hold the handle on the right of a song and drag it up or down. The new order is saved in the playlist.
+// Manual order: hold the handle on the right of a song or playlist and drag it up or down. onMove gets the new order of ids.
 // Only the handle starts a drag, so the list still scrolls normally everywhere else.
-function gripDrag(g,d){
+function gripDrag(g,d,onMove){
   g.addEventListener('pointerdown',e=>{
     if(e.button>0) return; e.preventDefault(); e.stopPropagation();
-    const L=$('#list'), pid=openId, before=[...L.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id);
+    const L=$('#list'), before=[...L.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id);
     const grab=e.clientY-d.getBoundingClientRect().top; let y=e.clientY, raf=0, done=false;
     try{ g.setPointerCapture(e.pointerId); }catch(x){}
     d.classList.add('lift'); haptic();
@@ -2058,30 +2073,35 @@ function gripDrag(g,d){
         const n=d.nextElementSibling; if(n && n.dataset.id && top+r.height > n.getBoundingClientRect().top+n.offsetHeight/2){ L.insertBefore(n,d); continue; } break; }
       r=d.getBoundingClientRect(); d.style.transform='translateY('+(top-r.top)+'px)';
     };
-    // Near the top or bottom edge, scroll the list so songs can travel further than one screen.
+    // Near the top or bottom edge, scroll the list so rows can travel further than one screen.
     const tick=()=>{ if(done) return; const lr=L.getBoundingClientRect(), z=70; let v=0;
       if(y<lr.top+z) v=-Math.ceil((lr.top+z-y)/5); else if(y>lr.bottom-z) v=Math.ceil((y-lr.bottom+z)/5);
       if(v){ const s0=L.scrollTop; L.scrollTop+=v; if(L.scrollTop!==s0) place(); } raf=requestAnimationFrame(tick); };
     raf=requestAnimationFrame(tick);
-    const move=ev=>{ y=ev.clientY; place(); };
-    const up=async()=>{
-      if(done) return; done=true; cancelAnimationFrame(raf);
-      g.removeEventListener('pointermove',move); g.removeEventListener('pointerup',up); g.removeEventListener('pointercancel',up);
+    // Listen on the window: moving the row in the page releases the pointer from the handle.
+    const move=ev=>{ if(ev.pointerId!==e.pointerId) return; y=ev.clientY; place(); };
+    const up=async ev=>{
+      if(done || ev.pointerId!==e.pointerId) return; done=true; cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove',move); window.removeEventListener('pointerup',up); window.removeEventListener('pointercancel',up);
       d.style.transform=''; d.classList.remove('lift');
       const after=[...L.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id);
-      const p=plById(pid); if(!p || after.join()===before.join()) return;
-      // Put the moved songs back into the same slots of the playlist, in their new order.
-      const slots=[]; p.songIds.forEach((id,i)=>{ if(after.includes(String(id))) slots.push(i); });
-      const byStr=new Map(p.songIds.map(id=>[String(id),id])), ids=p.songIds.slice();
-      slots.forEach((k,j)=>{ ids[k]=byStr.get(after[j]); }); p.songIds=ids;
-      await saveList(p);
-      if(ctx && ctxPl===pid){ ctx=plSongs(p).map(s=>s.id); if(!shuffle) buildOrder(); }
-      if(view==='list' && openId===pid){ const st=L.scrollTop; render(); L.scrollTop=st; }
+      if(after.join()!==before.join()) await onMove(after);
     };
-    g.addEventListener('pointermove',move); g.addEventListener('pointerup',up); g.addEventListener('pointercancel',up);
+    window.addEventListener('pointermove',move); window.addEventListener('pointerup',up); window.addEventListener('pointercancel',up);
   });
 }
+const saveSongOrder = pid => async after => {
+  const L=$('#list'), p=plById(pid); if(!p) return;
+  // Put the moved songs back into the same slots of the playlist, in their new order.
+  const slots=[]; p.songIds.forEach((id,i)=>{ if(after.includes(String(id))) slots.push(i); });
+  const byStr=new Map(p.songIds.map(id=>[String(id),id])), ids=p.songIds.slice();
+  slots.forEach((k,j)=>{ ids[k]=byStr.get(after[j]); }); p.songIds=ids;
+  await saveList(p);
+  if(ctx && ctxPl===pid){ ctx=plSongs(p).map(s=>s.id); if(!shuffle) buildOrder(); }
+  if(view==='list' && openId===pid){ const st=L.scrollTop; render(); L.scrollTop=st; }
+};
 function render(){
+  sortLists();
   if(selMode && view==='lists') exitSelect();
   if(render.ready){ saveState(); if(lostChecked) markSaved(); }
   const q = view==='search' ? $('#q').value.trim().toLowerCase() : '';
@@ -2111,7 +2131,9 @@ function render(){
   }
   if(view==='lists'){
     const nb=document.createElement('div'); nb.className='sub';
-    const bt=document.createElement('button'); bt.className='btn acc'; bt.textContent='+ New playlist'; bt.onclick=newPlaylistSheet; nb.append(bt); list.append(nb);
+    const bt=document.createElement('button'); bt.className='btn acc'; bt.textContent='+ New playlist'; bt.onclick=newPlaylistSheet; nb.append(bt);
+    if(playlists.length>1){ const so=document.createElement('button'); so.className='pill'; so.style.marginLeft='auto'; so.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 4l-4 4h3v3h2V8h3zm0 16l4-4h-3v-3h-2v3H8z"/></svg>'+(plSort==='name'?'A-Z':'Manual'); so.setAttribute('aria-label','Sort playlists'); so.onclick=plSortSheet; nb.append(so); }
+    list.append(nb);
     if(!playlists.length){ const e=document.createElement('div'); e.className='empty'; e.innerHTML='No playlists yet.<br>Tap <b>+ New playlist</b>, or tap the <b>+</b> next to any song.'; list.append(e); return; }
     for(const p of playlists){
       const d=document.createElement('div'); d.className='row';
@@ -2122,6 +2144,11 @@ function render(){
       t.append(n,a); d.append(t);
       if(editMode) d.append(rmBtn('Delete', async()=>{ await delList(p.id); playlists=playlists.filter(x=>x.id!==p.id); render(); }));
       else d.onclick=()=>{ exitSelect(); listSort='manual'; view='list'; openId=p.id; editMode=false; $('#edit').textContent='Edit'; render(); };
+      if(plSort==='manual' && !editMode && playlists.length>1){
+        d.dataset.id=p.id;
+        const g=document.createElement('div'); g.className='grip'; g.setAttribute('aria-label','Drag to move'); g.innerHTML=svg('grip');
+        g.onclick=e=>e.stopPropagation(); gripDrag(g,d,savePlOrder); d.append(g);
+      }
       list.append(d);
     }
     return;
@@ -2318,7 +2345,7 @@ onAudio('timeupdate',xfCheck);
 onAudio('pause',()=>{ if(xf) stopXf(); });
 // Remember what was playing, shuffle/repeat, sorting and the open page, so reopening the app picks up where you left off.
 function saveState(){
-  try{ localStorage.setItem('mm_state',JSON.stringify({hv:1,queue,ctxPl,shuffle,repeat,sortMode,listSort,view:view==='search'?'songs':view,openId,curId,ctx,time:curId!=null?audio.currentTime||0:0})); }catch(e){}
+  try{ localStorage.setItem('mm_state',JSON.stringify({hv:1,queue,ctxPl,shuffle,repeat,sortMode,listSort,plSort,view:view==='search'?'songs':view,openId,curId,ctx,time:curId!=null?audio.currentTime||0:0})); }catch(e){}
 }
 async function restoreState(){
   let st=null; try{ st=JSON.parse(localStorage.getItem('mm_state')||'null'); }catch(e){}
@@ -2327,6 +2354,7 @@ async function restoreState(){
   $('#shuf').classList.toggle('on',shuffle); $('#rep').classList.toggle('on',repeat>0);
   if(['title','artist','recent'].includes(st.sortMode)) sortMode=st.sortMode;
   if(st.listSort) listSort=st.listSort;
+  if(['manual','name'].includes(st.plSort)) plSort=st.plSort;
   if(st.view==='list' && plById(st.openId)){ view='list'; openId=st.openId; }
   else if(['home','songs','lists','eq'].includes(st.view)) view=st.view;
   if(!st.hv) view='home'; // first start after the Home page arrived
