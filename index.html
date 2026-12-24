@@ -410,6 +410,17 @@ h1{color:#ff5263;background:linear-gradient(90deg,#ff3347,#ff9f1c 55%,#ff5fb0);-
 #fartwrap{background:linear-gradient(150deg,#ff3347,#a02bb8)}
 #fph{color:#fff}#fph svg{fill:#fff;opacity:.9}
 #bar,#eqnow{background:var(--mbg,linear-gradient(90deg,#a3142a,#6a1b6e))}
+/* iOS 26 lays a home-screen app out one status bar too short and leaves a blank strip at the bottom of the screen.
+   A page taller than that short area makes it use the whole screen (WebKit bug 301108). */
+@media (display-mode:standalone){html{min-height:min(100lvh,calc(100% + env(safe-area-inset-top)))}}
+/* Full player: the whole square cover sits below the clock and Dynamic Island, and everything else moves down to the bottom edge. */
+.fin{padding-top:calc(env(safe-area-inset-top) + 2px);padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+.fartbox{position:relative;flex:1 1 0;min-height:240px;max-height:100vw;margin:0 -16px 10px;container-type:size;display:flex;align-items:center;justify-content:center}
+#lyrbox:not([hidden])+.fartbox{display:none}
+.fartbox~*{position:relative} /* keeps the cover's shadow behind the song title */
+#fartwrap{flex:none;width:min(100cqw,100cqh);height:min(100cqw,100cqh);min-height:0;max-height:none;margin:0;border-radius:22px}
+@media (max-height:700px){.fartbox{min-height:170px}}
+@media (min-width:700px){.fartbox{margin-top:12px;max-height:min(520px,52vh)}}
 </style>
 </head>
 <body>
@@ -446,7 +457,7 @@ h1{color:#ff5263;background:linear-gradient(90deg,#ff3347,#ff9f1c 55%,#ff5fb0);-
   <button class="ib" id="fclose" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M12 15.6L5.4 9 7 7.4l5 5 5-5L18.6 9z"/></svg></button>
   <div class="fin">
     <div id="lyrbox" hidden><div class="lh"><span>Lyrics</span><button class="btn" id="lyrx">Close</button></div><div id="lyrtxt"></div></div>
-    <div id="fartwrap"><img id="fart" alt="" hidden><div id="fph"><svg viewBox="0 0 24 24"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg><div>Hold to add a picture</div></div></div>
+    <div class="fartbox"><div id="fartwrap"><img id="fart" alt="" hidden><div id="fph"><svg viewBox="0 0 24 24"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg><div>Hold to add a picture</div></div></div></div>
     <div id="fnp">Nothing playing</div>
     <div id="fnpa"></div>
     <div class="frow">
