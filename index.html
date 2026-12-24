@@ -976,6 +976,7 @@ function moreSheet(){
     mk('Crossfade: '+(xfadeS?xfadeS+' seconds':'Off'), xfSheet);
     mk('Background play (trial): '+(bgOut?'On':'Off'), bgOutSheet);
     mk('Info', ()=>infoSheet());
+    mk('Sound log', slogSheet);
   });
 }
 function haptic(){
@@ -1507,7 +1508,11 @@ function initEQ(){
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
     eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ(); applyVinyl();
-    ctx.onstatechange=()=>{ if(ctx.state==='running' && bgHold && document.hidden && audio.paused){ ctx.suspend().catch(()=>{}); return; } if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !document.hidden) ctx.resume().catch(()=>{}); },ms)); };
+    ctx.onstatechange=()=>{ slog('engine '+ctx.state);
+      // Background: another app took the sound and iPhone stopped the engine. Keep the music paused until the person asks,
+      // and switch the engine off again if iPhone restarts it, so the other app (a recording, a voice message) keeps the sound.
+      if(document.hidden && ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !loading){ bgHold=true; slog('hold: engine stopped in background'); userPauseT=Date.now(); audio.pause(); return; }
+      if(ctx.state==='running' && bgHold && document.hidden){ slog('hold: engine restarted by iPhone, stopping it'); ctx.suspend().catch(()=>{}); if(!audio.paused){ userPauseT=Date.now(); audio.pause(); } return; } if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !document.hidden) ctx.resume().catch(()=>{}); },ms)); };
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
 }
@@ -1748,9 +1753,37 @@ let userPauseT=0, curBlob=null;
 // Pressing play or next on the lock screen, headphones or car, or coming back to the app, lifts this.
 let bgHold=false;
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) bgHold=false; });
-onAudio('pause',()=>{ if(document.hidden && !loading && !audio.ended && curId!=null && Date.now()-userPauseT>1500) bgHold=true; });
-onAudio('play',()=>{ if(bgHold && document.hidden && !loading) audio.pause(); });
-$('#outel').addEventListener('play',()=>{ if(bgHold && document.hidden) try{ $('#outel').pause(); }catch(e){} });
+onAudio('pause',()=>{ if(document.hidden && !loading && !audio.ended && curId!=null && Date.now()-userPauseT>1500){ bgHold=true; slog('hold: paused by iPhone in background'); } });
+onAudio('play',()=>{ if(bgHold && document.hidden && !loading){ slog('hold: music restarted by iPhone, pausing it'); audio.pause(); } });
+$('#outel').addEventListener('play',()=>{ if(bgHold && document.hidden) try{ slog('hold: background output restarted, pausing it'); $('#outel').pause(); }catch(e){} });
+// Sound log: a short record of what happened to the sound (pauses, restarts, the engine, leaving the app), so a problem
+// on the iPhone can be seen afterwards. Options > Sound log shows it.
+let slogA=[]; try{ slogA=JSON.parse(localStorage.getItem('mm_slog')||'[]'); if(!Array.isArray(slogA)) slogA=[]; }catch(e){}
+function slog(m){
+  try{
+    const d=new Date(), t=d.toTimeString().slice(0,8), g=eqGraph;
+    slogA.push(t+' '+m+' ['+(document.hidden?'away':'in app')+(g?', engine '+g.ctx.state:'')+(audio.paused?', paused':'')+']');
+    if(slogA.length>120) slogA=slogA.slice(-120);
+    localStorage.setItem('mm_slog',JSON.stringify(slogA));
+  }catch(e){}
+}
+for(const ev of ['play','playing','pause','ended','waiting','stalled']) onAudio(ev,()=>slog('song '+ev));
+document.addEventListener('visibilitychange',()=>slog(document.hidden?'left the app':'back in the app'));
+try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange',()=>slog('audio device changed')); }catch(e){}
+function slogSheet(){
+  openSheet('Sound log', b=>{
+    $('#shClose').textContent='Close';
+    const fx='Speed '+speedV+', Pitch '+pitchV+', Equalizer '+(eqOn?'on':'off')+', Crossfade '+(xfadeS||'off')+', Background play '+(bgOut?'on':'off');
+    const pre=document.createElement('div'); pre.style.cssText='font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text;max-height:55vh;overflow:auto;margin-bottom:12px';
+    const txt=()=>fx+'\n'+slogA.slice().reverse().join('\n');
+    pre.textContent=txt();
+    const cp=document.createElement('button'); cp.className='btn acc'; cp.textContent='Copy log';
+    cp.onclick=async()=>{ try{ await navigator.clipboard.writeText(txt()); say('Log copied'); }catch(e){ try{ await navigator.share({text:txt()}); }catch(e2){} } };
+    const clr=document.createElement('button'); clr.className='btn'; clr.textContent='Clear log';
+    clr.onclick=()=>{ slogA=[]; try{ localStorage.removeItem('mm_slog'); }catch(e){} pre.textContent=txt(); };
+    b.append(pre,cp,clr);
+  });
+}
 function keepPlaying(){
   const t0=Date.now();
   [120,400,900,1800].forEach(ms=>setTimeout(()=>{
@@ -2702,7 +2735,7 @@ if('mediaSession' in navigator){
   // so clear them and register Previous/Next track instead. iPhone can forget this when a new song starts, so set it again then.
   const setMS=()=>{
     h('seekbackward',null); h('seekforward',null);
-    h('play',()=>{ bgHold=false; audio.play(); }); h('pause',()=>{ userPauseT=Date.now(); audio.pause(); });
+    h('play',()=>{ slog('play pressed (lock screen/headphones/car)'); bgHold=false; audio.play(); }); h('pause',()=>{ slog('pause pressed (lock screen/headphones/car)'); userPauseT=Date.now(); audio.pause(); });
     h('previoustrack',()=>{ bgHold=false; prev(); }); h('nexttrack',()=>{ bgHold=false; next(false); });
     h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
   };
