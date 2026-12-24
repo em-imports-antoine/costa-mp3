@@ -1487,7 +1487,7 @@ function initEQ(){
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
     eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ(); applyVinyl();
-    ctx.onstatechange=()=>{ if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !document.hidden) ctx.resume().catch(()=>{}); },ms)); };
+    ctx.onstatechange=()=>{ if(ctx.state==='running' && bgHold && document.hidden && audio.paused){ ctx.suspend().catch(()=>{}); return; } if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !document.hidden) ctx.resume().catch(()=>{}); },ms)); };
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
 }
@@ -1722,6 +1722,15 @@ function fxLabels(){
 // iPhone can pause the music when speed or pitch changes (the audio engine gets switched in or interrupted).
 // If it was playing, start it again straight away, unless the person pressed pause in the meantime.
 let userPauseT=0, curBlob=null;
+// When another app takes the sound (a WhatsApp voice message, a voice recording, a call), iPhone pauses the song and then
+// can start it again by itself a moment later, which cuts the other app off. So once the song has been paused like that
+// while Costa MP3 is in the background, any restart that the person did not ask for is paused again straight away.
+// Pressing play or next on the lock screen, headphones or car, or coming back to the app, lifts this.
+let bgHold=false;
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) bgHold=false; });
+onAudio('pause',()=>{ if(document.hidden && !loading && !audio.ended && curId!=null && Date.now()-userPauseT>1500) bgHold=true; });
+onAudio('play',()=>{ if(bgHold && document.hidden && !loading) audio.pause(); });
+$('#outel').addEventListener('play',()=>{ if(bgHold && document.hidden) try{ $('#outel').pause(); }catch(e){} });
 function keepPlaying(){
   const t0=Date.now();
   [120,400,900,1800].forEach(ms=>setTimeout(()=>{
@@ -2673,8 +2682,8 @@ if('mediaSession' in navigator){
   // so clear them and register Previous/Next track instead. iPhone can forget this when a new song starts, so set it again then.
   const setMS=()=>{
     h('seekbackward',null); h('seekforward',null);
-    h('play',()=>audio.play()); h('pause',()=>{ userPauseT=Date.now(); audio.pause(); });
-    h('previoustrack',()=>prev()); h('nexttrack',()=>next(false));
+    h('play',()=>{ bgHold=false; audio.play(); }); h('pause',()=>{ userPauseT=Date.now(); audio.pause(); });
+    h('previoustrack',()=>{ bgHold=false; prev(); }); h('nexttrack',()=>{ bgHold=false; next(false); });
     h('seekto',d=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
   };
   setMS(); onAudio('play',setMS); onAudio('loadedmetadata',setMS);
