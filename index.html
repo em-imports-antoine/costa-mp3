@@ -1487,7 +1487,7 @@ function initEQ(){
     const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0.78;
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
     eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ(); applyVinyl();
-    ctx.onstatechange=()=>{ if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused) ctx.resume().catch(()=>{}); },ms)); };
+    ctx.onstatechange=()=>{ if(ctx.state==='running' || ctx.state==='closed') return; [150,1000,2500,5000,9000].forEach(ms=>setTimeout(()=>{ if(ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !document.hidden) ctx.resume().catch(()=>{}); },ms)); };
     return true;
   }catch(e){ say('The equalizer is not supported on this device'); return false; }
 }
@@ -1498,7 +1498,9 @@ function applyEQ(){
   g.bass.gain.setTargetAtTime(toneOn?bassV*12:0,t,0.02); g.treb.gain.setTargetAtTime(toneOn?trebV*12:0,t,0.02);
   g.lim.threshold.setTargetAtTime(limitOn?-4:0,t,0.02); g.lim.ratio.setTargetAtTime(limitOn?12:1,t,0.02);
 }
-document.addEventListener('visibilitychange',()=>{ if(eqGraph && eqGraph.ctx.state!=='running' && !audio.paused) eqGraph.ctx.resume().catch(()=>{}); });
+// Only switch the engine back on when coming back to the app. In the background, another app (WhatsApp voice message,
+// a voice recording, a call) may be using the sound, and grabbing it back would cut that app off.
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && eqGraph && eqGraph.ctx.state!=='running' && !audio.paused) eqGraph.ctx.resume().catch(()=>{}); });
 onAudio('play',()=>{ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); });
 function ensureGraph(){ if(!initEQ()) return false; eqGraph.ctx.resume().catch(()=>{}); return true; }
 // ---- Vinyl: the music sounds like an old long-play record ----
@@ -1588,7 +1590,7 @@ function setVinyl(on){
 // kickAudio() switches the engine back on; the watchdog below notices the silence and calls it.
 let kickT=0;
 function kickAudio(hard){
-  const g=eqGraph; if(!g || audio.paused) return;
+  const g=eqGraph; if(!g || audio.paused || document.hidden) return;
   const n=Date.now(); if(n-kickT<1500) return; kickT=n;
   const c=g.ctx, go=()=>{ c.resume().catch(()=>{}); if(bgOut && g.msd) $('#outel').play().catch(()=>{}); };
   if(hard && c.state==='running'){ try{ c.suspend().then(go,go); }catch(e){ go(); } } else go();
