@@ -1818,32 +1818,10 @@ function keepPlaying(){
     if(audio.paused && !audio.ended) audio.play().catch(()=>{});
   },ms));
 }
-// A notification (Facebook, Messages...) or a short alert makes iPhone pause the song, and it never starts it again by itself.
-// So when the music stops without anyone pressing pause, start it again once the alert is over.
-// A real pause (play button, lock screen, car, sleep timer, end of the list) sets userPauseT first, so it is left alone.
-// Unplugging headphones or the car disconnecting also pauses the song, and then it must stay paused: a change of
-// audio devices cancels the restart. It only tries for 20 seconds after the pause and at most 4 times a minute.
-// It only does this while Costa MP3 is on screen. iPhone gives a web page no way to tell a notification sound apart from
-// another app playing (a WhatsApp voice message, a video), and restarting from the background cut those off after a second.
-// So when the app is in the background or the screen is locked, a pause is left alone.
-let devChT=0;
-try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange',()=>{ devChT=Date.now(); }); }catch(e){}
-(function(){
-  let tries=null, done=[];
-  const stop=()=>{ if(tries){ tries.forEach(clearTimeout); tries=null; } };
-  onAudio('pause',()=>{
-    const t0=Date.now(), id=curId, el=audio;
-    if(loading || el.ended || id==null || t0-userPauseT<1500 || document.hidden) return;
-    done=done.filter(t=>t0-t<60000); if(done.length>=4) return;
-    stop();
-    tries=[400,1000,2000,3500,5500,8000,11000,15000,20000].map(ms=>setTimeout(()=>{
-      if(userPauseT>=t0 || curId!==id || audio!==el || loading || el.ended || devChT>=t0-2000 || !el.paused || document.hidden){ stop(); return; }
-      if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{});
-      el.play().then(()=>{ if(tries){ stop(); done.push(Date.now()); } },()=>{});
-    },ms));
-  });
-  onAudio('play',()=>{ if(Date.now()-userPauseT<1500) stop(); });
-})();
+// No automatic restart after a pause the person did not ask for. It was tried (to get past notification sounds), but
+// iPhone pauses the song the same way when Bluetooth headphones or the car disconnect, and gives a web page no way to
+// tell the two apart (the device-change event doesn't fire there). Restarting then played the music out of the phone
+// speaker. A paused song now only plays again when the person presses play.
 function stepSheet(title, get, set, step, min, max, fmtV, sub, presets, def){
   openSheet(title, b=>{
     $('#shClose').textContent='Done';
