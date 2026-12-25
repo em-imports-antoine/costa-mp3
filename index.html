@@ -1670,6 +1670,14 @@ function kickAudio(hard){
   // A tap is always allowed to switch sound back on, so use any tap as a chance to do it.
   document.addEventListener('touchend',()=>{ const g=eqGraph; if(g && !audio.paused && g.ctx.state!=='running') kickAudio(false); },{passive:true});
 })();
+// When Pitch, the Equalizer, Crossfade or Background play is on, the sound goes through the audio engine.
+// In the car, iPhone can leave the engine sending its sound to the wrong place (not the Bluetooth stereo) when the song changes;
+// pause then play fixed it because that stops and restarts the engine's output. Do the same at every song change.
+function restartOut(){
+  const g=eqGraph; if(!g) return; const c=g.ctx;
+  const go=()=>{ c.resume().catch(()=>{}); if(bgOut && g.msd){ const o=$('#outel'); try{ o.pause(); }catch(e){} o.play().catch(()=>{}); } };
+  if(c.state==='running'){ try{ c.suspend().then(go,go); }catch(e){ go(); } } else go();
+}
 const gainOf = el => eqGraph ? (el===elA ? eqGraph.gA : eqGraph.gB) : null;
 function setGain(el,v){ const g=gainOf(el); if(!g) return; const t=eqGraph.ctx.currentTime; try{ g.gain.cancelScheduledValues(t); }catch(e){} g.gain.setValueAtTime(v,t); }
 // Background play (trial): send the finished sound through a normal audio element instead of straight to the speaker.
@@ -2248,7 +2256,7 @@ async function playById(id, newCtx, resumeAt, opt){
   // Start the sound first and update the screen after: while the phone is locked, iPhone stops the app
   // soon after the music goes quiet, so any wait here (pictures, waveform) can stop the next song from starting.
   let started=null;
-  if(!resume){ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); started=audio.play(); if(started) started.catch(()=>{}); }
+  if(!resume){ started=audio.play(); if(started) started.catch(()=>{}); restartOut(); }
   showSong(s); await refreshArt(); render(); if(document.hidden) peaksLater=id; else computePeaks(id); if(lyricsOn) loadLyrics(id);
   if(resume){ if(resumeAt>0) audio.addEventListener('loadedmetadata',()=>{ try{ audio.currentTime=Math.min(resumeAt,Math.max(0,audio.duration-1)); }catch(e){} },{once:true}); saveState(); return; }
   notePlay(id); saveState(); primeNear();
