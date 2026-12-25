@@ -1796,6 +1796,31 @@ function slog(m){
 for(const ev of ['play','playing','pause','ended','waiting','stalled']) onAudio(ev,()=>slog('song '+ev));
 document.addEventListener('visibilitychange',()=>slog(document.hidden?'left the app':'back in the app'));
 try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange',()=>slog('audio device changed')); }catch(e){}
+// Bluetooth switched off: pause, like Spotify. With Pitch, Speed or the Equalizer on, the sound goes through the audio
+// engine and iPhone carries on playing out of the phone speaker when the headphones or car go away. A web page isn't told
+// about this directly, but the engine reports how long sound takes to reach the speaker (outputLatency): Bluetooth takes
+// a lot longer (about 0.1 to 0.3 s) than the phone's own speaker or wired headphones (a few hundredths). When that delay
+// suddenly drops from Bluetooth level to speaker level while the music plays, the Bluetooth device has gone: pause.
+(function(){
+  let lastLat=null, lastT=0;
+  const msv=v=>Math.round(v*1000)+' ms';
+  const check=why=>{
+    const g=eqGraph;
+    if(!g || g.ctx.state!=='running' || audio.paused || loading){ lastLat=null; return; }
+    const L=g.ctx.outputLatency; if(typeof L!=='number' || !isFinite(L) || L<=0) return;
+    if(lastLat!=null){
+      if(lastLat>=0.07 && L<0.045 && lastLat-L>0.04){
+        slog('Bluetooth gone ('+msv(lastLat)+' to '+msv(L)+'), pausing');
+        userPauseT=Date.now(); audio.pause(); lastLat=null; say('Paused: Bluetooth disconnected'); return;
+      }
+      if(Math.abs(L-lastLat)>0.015) slog('sound delay '+msv(lastLat)+' to '+msv(L)+(why?' ('+why+')':''));
+    } else slog('sound delay '+msv(L));
+    lastLat=L;
+  };
+  setInterval(()=>check(),700);
+  onAudio('timeupdate',()=>{ const n=Date.now(); if(n-lastT>300){ lastT=n; check(); } });
+  try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange',()=>{ check('device change'); setTimeout(()=>check('device change'),300); setTimeout(()=>check('device change'),1000); }); }catch(e){}
+})();
 function slogSheet(){
   openSheet('Sound log', b=>{
     $('#shClose').textContent='Close';
