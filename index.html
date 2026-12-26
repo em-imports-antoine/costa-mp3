@@ -313,6 +313,15 @@ header .btn{flex:none;white-space:nowrap}
 .hcard b{font-size:13.5px;margin-top:6px}
 .hcard i{font-style:normal;color:var(--mut);font-size:12px;margin-top:1px}
 .row{position:relative}
+/* Big scroll handle on the right of long lists. The list leaves room for it, so it never covers the row buttons. */
+#list.hassb{padding-right:40px;scrollbar-width:none}
+#list.hassb::-webkit-scrollbar{display:none}
+#sbar{position:fixed;right:0;top:0;width:42px;height:92px;z-index:4;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#sbar[hidden]{display:none}
+#sbar i{width:28px;height:84px;border-radius:999px;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 12px rgba(0,0,0,.45);transition:transform .15s}
+#sbar.on{cursor:grabbing}
+#sbar.on i{transform:scale(1.14)}
+#sbar svg{width:22px;height:44px;fill:currentColor}
 .row .grip{width:34px;height:44px;margin-left:-6px;display:flex;align-items:center;justify-content:center;flex:none;color:var(--mut);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .row .grip svg{width:22px;height:22px;fill:currentColor}
 .row.lift{z-index:5;background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.45);border-radius:10px}
@@ -435,6 +444,7 @@ h1{color:#ff5263;background:linear-gradient(90deg,#ff3347,#ff9f1c 55%,#ff5fb0);-
 </header>
 <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off"></div>
 <div id="list"></div>
+<div id="sbar" aria-hidden="true" hidden><i><svg viewBox="0 0 24 48"><path d="M12 6l7 8-1.8 1.6L12 9.8l-5.2 5.8L5 14zm0 36l7-8-1.8-1.6-5.2 5.8-5.2-5.8L5 34z"/></svg></i></div>
 <div id="selbar" hidden><span id="selcnt">0 selected</span><button class="btn" id="selall">All</button><button class="btn acc" id="selact">Add to playlist</button><button class="btn" id="seldel">Delete</button></div>
 <div id="sheet" hidden><div class="sh"><button id="shX" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button><div id="shTitle"></div><div id="shBody"></div><button class="btn" id="shClose" style="text-align:center">Cancel</button></div></div>
 <div id="bar" style="display:none">
@@ -2531,6 +2541,35 @@ $('#seldel').onclick=async()=>{
       exitSelect(); view='lists'; openId=null; editMode=false; $('#edit').textContent='Edit'; render();
     }
   });
+})();
+// Big scroll handle: drag it up or down to move quickly through a long list. It follows the list when that is scrolled by finger.
+(function(){
+  const L=$('#list'), H=$('#sbar'); let grab=null, pid=null, raf=0;
+  const span=()=>L.clientHeight-H.offsetHeight, max=()=>L.scrollHeight-L.clientHeight;
+  const update=()=>{ raf=0;
+    const show=['songs','search','lists','list'].includes(view) && max()>40 && L.clientHeight>180;
+    H.hidden=!show; L.classList.toggle('hassb',show); if(!show){ stop(); return; }
+    const m=max(), f=m>0?Math.max(0,Math.min(1,L.scrollTop/m)):0;
+    H.style.transform='translateY('+(L.getBoundingClientRect().top+f*span())+'px)';
+  };
+  const queue=()=>{ if(!raf) raf=requestAnimationFrame(update); };
+  const stop=()=>{ grab=pid=null; H.classList.remove('on'); };
+  L.addEventListener('scroll',queue,{passive:true});
+  new MutationObserver(queue).observe(L,{childList:true});
+  new ResizeObserver(queue).observe(L);
+  window.addEventListener('resize',queue);
+  H.addEventListener('pointerdown',e=>{
+    if(e.button>0 || pid!==null) return; e.preventDefault();
+    pid=e.pointerId; grab=e.clientY-H.getBoundingClientRect().top; try{ H.setPointerCapture(pid); }catch(x){}
+    // A list still gliding from a flick would fight the handle, so stop it first.
+    L.style.overflowY='hidden'; requestAnimationFrame(()=>{ L.style.overflowY=''; });
+    H.classList.add('on'); haptic();
+  });
+  H.addEventListener('pointermove',e=>{ if(e.pointerId!==pid) return;
+    const f=(e.clientY-grab-L.getBoundingClientRect().top)/span(); L.scrollTop=Math.max(0,Math.min(1,f))*max(); });
+  for(const ev of ['pointerup','pointercancel','lostpointercapture']) H.addEventListener(ev,e=>{ if(e.pointerId===pid) stop(); });
+  H.addEventListener('touchmove',e=>{ if(e.cancelable) e.preventDefault(); },{passive:false});
+  queue();
 })();
 $('#tEq').onclick=()=>{ exitSelect(); view='eq'; openId=null; editMode=false; $('#edit').textContent='Edit'; render(); };
 $('#shClose').onclick=closeSheet; $('#shX').onclick=closeSheet;
