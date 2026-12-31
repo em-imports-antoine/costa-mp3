@@ -1535,6 +1535,7 @@ function initEQ(){
     let n=src; n.connect(pre); n=pre; for(const f of filters){ n.connect(f); n=f; } n.connect(bass); bass.connect(treb); treb.connect(lim); lim.connect(ctx.destination); lim.connect(an);
     eqGraph={ctx,src,pre,filters,bass,treb,lim,an,gA,gB}; limitOn=true; routeOut(); applyEQ(); applyVinyl();
     ctx.onstatechange=()=>{ slog('engine '+ctx.state);
+      if(outRestarting()) return; // our own restart at a song change, not another app
       // Background: another app took the sound and iPhone stopped the engine. Keep the music paused until the person asks,
       // and switch the engine off again if iPhone restarts it, so the other app (a recording, a voice message) keeps the sound.
       if(document.hidden && ctx.state!=='running' && ctx.state!=='closed' && !audio.paused && !loading){ bgHold=true; slog('hold: engine stopped in background'); userPauseT=Date.now(); audio.pause(); return; }
@@ -1670,6 +1671,18 @@ function kickAudio(hard){
   // A tap is always allowed to switch sound back on, so use any tap as a chance to do it.
   document.addEventListener('touchend',()=>{ const g=eqGraph; if(g && !audio.paused && g.ctx.state!=='running') kickAudio(false); },{passive:true});
 })();
+// When Pitch, the Equalizer, Crossfade or Background play is on, the sound goes through the audio engine.
+// In the car, iPhone can leave the engine sending its sound to the wrong place (not the Bluetooth stereo) when the song changes;
+// pause then play fixed it because that stops and restarts the engine's output. Do the same at every song change.
+let outRestartT=0;
+function restartOut(){
+  const g=eqGraph; if(!g || bgHold) return; const c=g.ctx; outRestartT=Date.now();
+  const lat=()=>{ const L=c.outputLatency; return typeof L==='number'&&isFinite(L) ? Math.round(L*1000)+' ms' : '?'; };
+  slog('song change: restarting engine output (delay '+lat()+')');
+  const go=()=>{ c.resume().then(()=>setTimeout(()=>slog('engine output back (delay '+lat()+')'),300)).catch(()=>{}); if(bgOut && g.msd){ const o=$('#outel'); try{ o.pause(); }catch(e){} o.play().catch(()=>{}); } };
+  if(c.state==='running'){ try{ c.suspend().then(go,go); }catch(e){ go(); } } else go();
+}
+const outRestarting=()=>Date.now()-outRestartT<2000;
 const gainOf = el => eqGraph ? (el===elA ? eqGraph.gA : eqGraph.gB) : null;
 function setGain(el,v){ const g=gainOf(el); if(!g) return; const t=eqGraph.ctx.currentTime; try{ g.gain.cancelScheduledValues(t); }catch(e){} g.gain.setValueAtTime(v,t); }
 // Background play (trial): send the finished sound through a normal audio element instead of straight to the speaker.
@@ -1779,7 +1792,7 @@ let userPauseT=0, curBlob=null;
 // Pressing play or next on the lock screen, headphones or car, or coming back to the app, lifts this.
 let bgHold=false;
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) bgHold=false; });
-onAudio('pause',()=>{ if(document.hidden && !loading && !audio.ended && curId!=null && Date.now()-userPauseT>1500){ bgHold=true; slog('hold: paused by iPhone in background'); } });
+onAudio('pause',()=>{ if(document.hidden && !loading && !audio.ended && curId!=null && Date.now()-userPauseT>1500 && !outRestarting()){ bgHold=true; slog('hold: paused by iPhone in background'); } });
 onAudio('play',()=>{ if(bgHold && document.hidden && !loading){ slog('hold: music restarted by iPhone, pausing it'); audio.pause(); } });
 $('#outel').addEventListener('play',()=>{ if(bgHold && document.hidden) try{ slog('hold: background output restarted, pausing it'); $('#outel').pause(); }catch(e){} });
 // Sound log: a short record of what happened to the sound (pauses, restarts, the engine, leaving the app), so a problem
@@ -1806,7 +1819,7 @@ try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navig
   const msv=v=>Math.round(v*1000)+' ms';
   const check=why=>{
     const g=eqGraph;
-    if(!g || g.ctx.state!=='running' || audio.paused || loading){ lastLat=null; return; }
+    if(!g || g.ctx.state!=='running' || audio.paused || loading || outRestarting()){ lastLat=null; return; }
     const L=g.ctx.outputLatency; if(typeof L!=='number' || !isFinite(L) || L<=0) return;
     if(lastLat!=null){
       if(lastLat>=0.07 && L<0.045 && lastLat-L>0.04){
@@ -1824,7 +1837,7 @@ try{ if(navigator.mediaDevices && navigator.mediaDevices.addEventListener) navig
 function slogSheet(){
   openSheet('Sound log', b=>{
     $('#shClose').textContent='Close';
-    const fx='Speed '+speedV+', Pitch '+pitchV+', Equalizer '+(eqOn?'on':'off')+', Crossfade '+(xfadeS||'off')+', Background play '+(bgOut?'on':'off');
+    const fx='Speed '+speedV+', Pitch '+pitchV+', Equalizer '+(eqOn?'on':'off')+', Crossfade '+(xfadeS||'off')+', Background play '+(bgOut?'on':'off')+', Vinyl '+(vinylOn?'on':'off');
     const pre=document.createElement('div'); pre.style.cssText='font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text;max-height:55vh;overflow:auto;margin-bottom:12px';
     const txt=()=>fx+'\n'+slogA.slice().reverse().join('\n');
     pre.textContent=txt();
@@ -2273,7 +2286,7 @@ async function playById(id, newCtx, resumeAt, opt){
   // Start the sound first and update the screen after: while the phone is locked, iPhone stops the app
   // soon after the music goes quiet, so any wait here (pictures, waveform) can stop the next song from starting.
   let started=null;
-  if(!resume){ if(eqGraph && eqGraph.ctx.state!=='running') eqGraph.ctx.resume().catch(()=>{}); started=audio.play(); if(started) started.catch(()=>{}); }
+  if(!resume){ started=audio.play(); if(started) started.catch(()=>{}); restartOut(); }
   showSong(s); await refreshArt(); render(); if(document.hidden) peaksLater=id; else computePeaks(id); if(lyricsOn) loadLyrics(id);
   if(resume){ if(resumeAt>0) audio.addEventListener('loadedmetadata',()=>{ try{ audio.currentTime=Math.min(resumeAt,Math.max(0,audio.duration-1)); }catch(e){} },{once:true}); saveState(); return; }
   notePlay(id); saveState(); primeNear();
